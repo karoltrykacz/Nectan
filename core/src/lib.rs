@@ -1,28 +1,4 @@
 #![allow(clippy::missing_panics_doc, clippy::missing_errors_doc)]
-use crate::{
-    devices::{DeviceId, Devices, UserInfo},
-    messages::AppEvent,
-    protocol::{
-        ALPN, NectanProtocol, NectanState, announce_endpoint,
-        start_mdns_discovery,
-    },
-    storage::Storage,
-    transfers::Transfers,
-};
-use anyhow::Result;
-use ed25519_dalek::SigningKey;
-use iroh::{
-    Endpoint,
-    endpoint::{
-        QuicTransportConfig,
-        presets::{self},
-    },
-    protocol::Router,
-};
-use std::{sync::Arc, time::Duration};
-use tokio::sync::Mutex;
-
-pub use iroh::{EndpointAddr, EndpointId};
 
 pub mod code_lookup;
 pub mod common;
@@ -35,8 +11,34 @@ pub mod protocol;
 pub mod storage;
 pub mod stream;
 pub mod transfers;
+pub mod universal_clipboard;
 pub mod utils;
 pub mod walker;
+
+use crate::{
+    devices::{DeviceId, Devices, UserInfo},
+    messages::AppEvent,
+    protocol::{
+        ALPN, NectanProtocol, NectanState, announce_endpoint,
+        start_mdns_discovery,
+    },
+    storage::Storage,
+    transfers::Transfers,
+};
+use anyhow::Context;
+use anyhow::Result;
+use ed25519_dalek::SigningKey;
+use iroh::{
+    Endpoint,
+    endpoint::{
+        Connection, QuicTransportConfig,
+        presets::{self},
+    },
+    protocol::{AcceptError, ProtocolHandler, Router},
+};
+pub use iroh::{EndpointAddr, EndpointId};
+use std::{sync::Arc, time::Duration};
+use tokio::sync::Mutex;
 
 #[allow(clippy::too_many_arguments)]
 pub async fn setup_core(
@@ -48,7 +50,7 @@ pub async fn setup_core(
     transfers: Transfers,
     storage: Arc<Storage>,
     local_only: bool,
-) -> Result<Arc<NectanState>> {
+) -> anyhow::Result<Arc<NectanState>> {
     let transport = QuicTransportConfig::builder()
         .stream_receive_window(32_000_000u32.into())
         .receive_window(128_000_000u32.into())
@@ -68,8 +70,7 @@ pub async fn setup_core(
         Endpoint::builder(presets::N0)
     };
     let builder = builder.transport_config(transport);
-    let endpoint =
-        builder.bind().await.expect("Failed to bind endpoint");
+    let endpoint = builder.bind().await.context("Failed to bind")?;
     let mdns = Arc::new(Mutex::new(None));
 
     let state = NectanState::build(
@@ -89,7 +90,7 @@ pub async fn setup_core(
 
     s.attach_router(&router);
 
-    tokio::spawn(start_mdns_discovery(s.clone()));
+    // tokio::spawn(start_mdns_discovery(s.clone()));
     tokio::spawn(announce_endpoint(s.clone()));
 
     Ok(s)

@@ -13,7 +13,7 @@ ignore = "0.4.33"
 serde = "1.0.229"
 serde_json = "1.0.151"
 tracing = "0.1.44"
-tokio = { version = "1.53.1", features = ["macros"] }
+tokio = { version = "1.53.1", features = ["macros", "signal"] }
 uuid = { version = "1.26.0", features = ["serde", "v4"] }
 dirs = "7.0.0"
 iroh = "1.1.0"
@@ -28,6 +28,12 @@ fixedbitset = "0.5.7"
 redb = "4.3.0"
 n0-error = { version = "1.0.1", features = ["anyhow"] }
 ed25519-dalek = { version = "3.0.0", features = ["rand_core", "serde"] }
+clipboard-rs = { version = "0.3.5", features = ["wayland"] }
+tracing-subscriber = "0.3.23"
 
 [target.'cfg(target_os = "android")'.dependencies]
 webpki-root-certs = "1.0.11"
+
+[[bin]]
+name = "clip"
+path = "src/bin/clipboard.rs"

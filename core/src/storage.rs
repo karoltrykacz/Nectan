@@ -110,4 +110,8 @@ impl Storage {
     pub fn speed_limits(&self) -> Option<SpeedLimits> {
         self.read(|s| s.speed_limits.clone())
     }
+
+    pub fn username(&self) -> Option<Username> {
+        self.read(|s| s.username.clone())
+    }
 }

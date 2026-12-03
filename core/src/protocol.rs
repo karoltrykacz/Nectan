@@ -37,7 +37,7 @@ use crate::{
 pub const ONLINE_TIMEOUT: Duration = Duration::from_secs(10);
 pub const PROTOCOL_VERSION: u64 = 0;
 pub const DISCOVERY_URL: &str = "https://discovery.nectan.co";
-pub const ALPN: &[u8] = b"nectan/0";
+pub const ALPN: &[u8] = b"nectan/transfers/0";
 pub const MDNS_NAME: &[u8] = b"nectan_user";
 
 #[derive(Clone, Debug)]
@@ -462,19 +462,27 @@ impl NectanState {
         storage: Arc<Storage>,
         mdns: Arc<Mutex<Option<MdnsAddressLookup>>>,
     ) -> Self {
-        let client_builder = ClientBuilder::new();
+        let client_builder = {
+            let builder = ClientBuilder::new();
 
-        #[cfg(target_os = "android")]
-        {
-            let roots = webpki_root_certs::TLS_SERVER_ROOT_CERTS
-                .iter()
-                .map(|cert| {
-                    reqwest::Certificate::from_der(cert.as_ref())
-                })
-                .collect::<reqwest::Result<Vec<_>>>()
-                .expect("Failed to get roots");
-            client_builder = client_builder.tls_certs_only(roots);
-        }
+            #[cfg(target_os = "android")]
+            {
+                let roots = webpki_root_certs::TLS_SERVER_ROOT_CERTS
+                    .iter()
+                    .map(|cert| {
+                        reqwest::Certificate::from_der(cert.as_ref())
+                    })
+                    .collect::<reqwest::Result<Vec<_>>>()
+                    .expect("Failed to get roots");
+
+                builder.tls_certs_only(roots)
+            }
+
+            #[cfg(not(target_os = "android"))]
+            {
+                builder
+            }
+        };
 
         let http_client = client_builder
             .build()

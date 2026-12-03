@@ -3,7 +3,7 @@ vim.lsp.config("rust_analyzer", {
         ["rust-analyzer"] = {
             checkOnSave = true,
             check = {
-                command = "clippy",
+                command = "check",
 		workspace = false
             },
         },

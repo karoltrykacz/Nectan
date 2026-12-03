@@ -102,7 +102,9 @@ impl<F: Amounts> NumberPrefix<F> {
     /// );
     /// ```
     pub fn decimal(amount: F) -> Self {
-        use self::Prefix::{Kilo, Mega, Giga, Tera, Peta, Exa, Zetta, Yotta};
+        use self::Prefix::{
+            Exa, Giga, Kilo, Mega, Peta, Tera, Yotta, Zetta,
+        };
         Self::format_number(
             amount,
             Amounts::NUM_1000,
@@ -126,7 +128,9 @@ impl<F: Amounts> NumberPrefix<F> {
     /// );
     /// ```
     pub fn binary(amount: F) -> Self {
-        use self::Prefix::{Kibi, Mebi, Gibi, Tebi, Pebi, Exbi, Zebi, Yobi};
+        use self::Prefix::{
+            Exbi, Gibi, Kibi, Mebi, Pebi, Tebi, Yobi, Zebi,
+        };
         Self::format_number(
             amount,
             Amounts::NUM_1024,
@@ -185,7 +189,10 @@ impl Prefix {
     /// ```
     #[must_use]
     pub fn upper(self) -> &'static str {
-        use self::Prefix::{Kilo, Mega, Giga, Tera, Peta, Exa, Zetta, Yotta, Kibi, Mebi, Gibi, Tebi, Pebi, Exbi, Zebi, Yobi};
+        use self::Prefix::{
+            Exa, Exbi, Gibi, Giga, Kibi, Kilo, Mebi, Mega, Pebi,
+            Peta, Tebi, Tera, Yobi, Yotta, Zebi, Zetta,
+        };
         match self {
             Kilo => "KILO",
             Mega => "MEGA",
@@ -218,7 +225,10 @@ impl Prefix {
     /// ```
     #[must_use]
     pub fn caps(self) -> &'static str {
-        use self::Prefix::{Kilo, Mega, Giga, Tera, Peta, Exa, Zetta, Yotta, Kibi, Mebi, Gibi, Tebi, Pebi, Exbi, Zebi, Yobi};
+        use self::Prefix::{
+            Exa, Exbi, Gibi, Giga, Kibi, Kilo, Mebi, Mega, Pebi,
+            Peta, Tebi, Tera, Yobi, Yotta, Zebi, Zetta,
+        };
         match self {
             Kilo => "Kilo",
             Mega => "Mega",
@@ -251,7 +261,10 @@ impl Prefix {
     /// ```
     #[must_use]
     pub fn lower(self) -> &'static str {
-        use self::Prefix::{Kilo, Mega, Giga, Tera, Peta, Exa, Zetta, Yotta, Kibi, Mebi, Gibi, Tebi, Pebi, Exbi, Zebi, Yobi};
+        use self::Prefix::{
+            Exa, Exbi, Gibi, Giga, Kibi, Kilo, Mebi, Mega, Pebi,
+            Peta, Tebi, Tera, Yobi, Yotta, Zebi, Zetta,
+        };
         match self {
             Kilo => "kilo",
             Mega => "mega",
@@ -284,7 +297,10 @@ impl Prefix {
     /// ```
     #[must_use]
     pub fn symbol(self) -> &'static str {
-        use self::Prefix::{Kilo, Mega, Giga, Tera, Peta, Exa, Zetta, Yotta, Kibi, Mebi, Gibi, Tebi, Pebi, Exbi, Zebi, Yobi};
+        use self::Prefix::{
+            Exa, Exbi, Gibi, Giga, Kibi, Kilo, Mebi, Mega, Pebi,
+            Peta, Tebi, Tera, Yobi, Yotta, Zebi, Zetta,
+        };
         match self {
             Kilo => "k",
             Mega => "M",

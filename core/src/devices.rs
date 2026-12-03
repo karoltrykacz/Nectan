@@ -1,5 +1,4 @@
 use crate::devices::DeviceStatus::Offline;
-use utils::storage_utils::DataWriter;
 use anyhow::{Result, anyhow, bail};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use core::fmt;
@@ -7,9 +6,12 @@ use ed25519_dalek::VerifyingKey;
 use iroh::{EndpointId, endpoint::Connection};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{HashMap, HashSet}, path::Path, sync::{Arc, RwLock},
+    collections::{HashMap, HashSet},
+    path::Path,
+    sync::{Arc, RwLock},
 };
 use tracing::info;
+use utils::storage_utils::DataWriter;
 
 pub type DeviceId = VerifyingKey;
 
@@ -162,7 +164,6 @@ impl Devices {
         *self.inner.write().unwrap() = devices;
     }
     pub fn new(path: Option<impl AsRef<Path>>) -> Self {
-
         let base_path = match path {
             Some(p) => p.as_ref().to_path_buf(),
             None => dirs::data_dir()
@@ -176,8 +177,7 @@ impl Devices {
             DataWriter::new(base_path, "nectan_devices_store")
                 .expect("Failed to create devices storage.");
 
-        let initial: Vec<Device> =
-            writer.load().unwrap_or_default();
+        let initial: Vec<Device> = writer.load().unwrap_or_default();
 
         println!(
             "Loaded [{}] devices. {:#?}",
@@ -185,7 +185,8 @@ impl Devices {
             initial
         );
 
-        let initial = initial.into_iter().map(|d| (d.id, d)).collect();
+        let initial =
+            initial.into_iter().map(|d| (d.id, d)).collect();
 
         Self {
             inner: Arc::new(RwLock::new(initial)),
@@ -324,7 +325,8 @@ impl Devices {
     }
 
     pub fn toggle_favourite(&self, id: DeviceId) {
-        if let Some(device ) = self.inner.write().unwrap().get_mut(&id){
+        if let Some(device) = self.inner.write().unwrap().get_mut(&id)
+        {
             device.fav = !device.fav;
         }
     }
