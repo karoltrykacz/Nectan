@@ -1,4 +1,6 @@
 mod access;
+#[cfg(feature = "ai")]
+mod ai_processing;
 mod cache;
 mod paths;
 mod stream;
@@ -6,6 +8,8 @@ mod vault;
 
 use crate::ServerCmd::ListVaults;
 use crate::access::Access;
+#[cfg(feature = "ai")]
+use crate::ai_processing::AiProcessingProtocol;
 use crate::cache::{CACHE_ALPN, NectanCacheProtocol};
 use crate::paths::app_data;
 use crate::stream::StreamPair;
@@ -17,7 +21,6 @@ use chacha20poly1305::{
     aead::{Aead, AeadCore, Generate, Key, KeyInit},
 };
 use ed25519_dalek::{SigningKey, VerifyingKey};
-use hkdf::Hkdf;
 use iroh::endpoint::Connection;
 use iroh::endpoint::QuicTransportConfig;
 use iroh::endpoint::presets;
@@ -163,128 +166,11 @@ async fn main() -> anyhow::Result<()> {
         .expect("Failed to bind endpoint");
 
     let cache = NectanCacheProtocol::load();
+    #[cfg(feature = "ai")]
+    let _ai_processing = AiProcessingProtocol::new()?;
     let router =
         RouterBuilder::new(endpoint).accept(CACHE_ALPN, cache);
     tokio::signal::ctrl_c().await;
 
     Ok(())
 }
-//
-// #[derive(Debug)]
-// pub struct Link {
-//     parent_id: Uuid,
-//     id: Uuid,
-// }
-
-#[derive(Debug)]
-enum NodeType {
-    Directory,
-    File,
-}
-
-#[derive(Debug)]
-pub struct FileNode {}
-
-#[derive(Debug)]
-pub struct DirNode {}
-
-#[derive(Debug)]
-pub enum NodeKind {
-    File(FileNode),
-    Dir(DirNode),
-}
-
-#[derive(Debug)]
-pub enum StorageError {
-    ParentNotFound(Uuid),
-    ParentNotDir(Uuid),
-}
-
-#[derive(Debug)]
-pub struct Node {
-    pub id: Uuid,
-    pub parent: Uuid,
-    pub kind: NodeKind,
-}
-
-struct Storage {
-    /// Map of all nodes
-    nodes: HashMap<Uuid, Node>,
-    /// Parent -> children ids
-    children: HashMap<Uuid, HashSet<Uuid>>,
-    database: sqlite::Connection,
-}
-
-// impl Storage {
-//     fn new() {
-//         let connection = sqlite::open("user1").unwrap();
-//         println!("Connecion opened");
-//
-//
-//         let query = "SELECT * FROM users WHERE age > 50";
-//
-//         connection
-//             .iterate(query, |pairs| {
-//                 for &(name, value) in pairs.iter() {
-//                     println!("{} = {}", name, value.unwrap());
-//                 }
-//                 true
-//             })
-//             .unwrap();
-//     }
-//     fn add_dir_root(&mut self) -> Uuid {
-//         let id = Uuid::new_v4();
-//         self.nodes.insert(
-//             Uuid::default(),
-//             Node {
-//                 id,
-//                 parent: Uuid::default(),
-//                 kind: NodeKind::Dir(DirNode {}),
-//             },
-//         );
-//         id
-//     }
-//
-//     pub fn add_file(
-//         &mut self,
-//         parent: Uuid,
-//         file: FileNode,
-//     ) -> Result<Uuid, StorageError> {
-//         self.add_child(parent, NodeKind::File(file))
-//     }
-//
-//     pub fn add_dir(
-//         &mut self,
-//         parent: Uuid,
-//         name: String,
-//     ) -> Result<Uuid, StorageError> {
-//         self.add_child(parent, NodeKind::Dir(DirNode {}))
-//     }
-//
-//     fn add_child(
-//         &mut self,
-//         parent: Uuid,
-//         kind: NodeKind,
-//     ) -> Result<Uuid, StorageError> {
-//         let id = Uuid::new_v4();
-//
-//         // Register in the parent first; this borrow ends at the closing brace.
-//         {
-//             let parent_node = self
-//                 .nodes
-//                 .get_mut(&parent)
-//                 .ok_or(StorageError::ParentNotFound(parent))?;
-//
-//             match &mut parent_node.kind {
-//                 NodeKind::Dir(dir) => {}
-//
-//                 NodeKind::File(_) => {
-//                     return Err(StorageError::ParentNotDir(parent));
-//                 }
-//             }
-//         }
-//
-//         self.nodes.insert(id, Node { id, parent, kind });
-//         Ok(id)
-//     }
-// }
