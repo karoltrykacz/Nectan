@@ -197,7 +197,7 @@ impl ProtocolHandler for NectanProtocol {
             })
             .await;
 
-        // Check again (mdns may lag a bit) (and it costs practically nothing)
+        // Check again (mdns may lag a bit)
         let is_nearby = devices.is_nearby(&remote_ep_id);
 
         let device = Device {

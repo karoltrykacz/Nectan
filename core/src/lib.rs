@@ -2,16 +2,15 @@
 
 pub mod code_lookup;
 pub mod common;
-pub mod connections;
 pub mod devices;
 pub mod format;
 pub mod messages;
 pub mod path_tree;
 pub mod protocol;
+pub mod protocols;
 pub mod storage;
 pub mod stream;
 pub mod transfers;
-pub mod universal_clipboard;
 pub mod utils;
 pub mod walker;
 
@@ -51,25 +50,12 @@ pub async fn setup_core(
     storage: Arc<Storage>,
     local_only: bool,
 ) -> anyhow::Result<Arc<NectanState>> {
-    let transport = QuicTransportConfig::builder()
-        .stream_receive_window(32_000_000u32.into())
-        .receive_window(128_000_000u32.into())
-        .send_window(64_000_000u64)
-        .initial_mtu(1200)
-        .min_mtu(1200)
-        .enable_segmentation_offload(true)
-        .max_idle_timeout(Some(
-            Duration::from_secs(20).try_into().unwrap(),
-        ))
-        .keep_alive_interval(Duration::from_secs(5))
-        .build();
-
     let builder = if local_only {
         Endpoint::builder(presets::Minimal)
     } else {
         Endpoint::builder(presets::N0)
     };
-    let builder = builder.transport_config(transport);
+    let builder = builder.transport_config(transport_config());
     let endpoint = builder.bind().await.context("Failed to bind")?;
     let mdns = Arc::new(Mutex::new(None));
 
@@ -90,8 +76,23 @@ pub async fn setup_core(
 
     s.attach_router(&router);
 
-    // tokio::spawn(start_mdns_discovery(s.clone()));
+    tokio::spawn(start_mdns_discovery(s.clone()));
     tokio::spawn(announce_endpoint(s.clone()));
 
     Ok(s)
+}
+
+fn transport_config() -> QuicTransportConfig {
+    QuicTransportConfig::builder()
+        .stream_receive_window(32_000_000u32.into())
+        .receive_window(128_000_000u32.into())
+        .send_window(64_000_000u64)
+        .initial_mtu(1200)
+        .min_mtu(1200)
+        .enable_segmentation_offload(true)
+        .max_idle_timeout(Some(
+            Duration::from_secs(20).try_into().unwrap(),
+        ))
+        .keep_alive_interval(Duration::from_secs(5))
+        .build()
 }

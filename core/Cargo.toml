@@ -7,6 +7,7 @@ repository.workspace = true
 
 [dependencies]
 utils = {path = "../utils"}
+cloud-client = {path = "../cloud"}
 anyhow = "1.0.104"
 futures = "0.3.34"
 ignore = "0.4.33"
@@ -28,8 +29,18 @@ fixedbitset = "0.5.7"
 redb = "4.3.0"
 n0-error = { version = "1.0.1", features = ["anyhow"] }
 ed25519-dalek = { version = "3.0.0", features = ["rand_core", "serde"] }
-clipboard-rs = { version = "0.3.5", features = ["wayland"] }
 tracing-subscriber = "0.3.23"
+blake3 = "1.8.9"
+email_address = "0.2.10"
+chrono = { version = "0.4.46", features = ["serde"] }
+serde_with = "3.25.0"
+thiserror = "2.0.21"
+chacha20poly1305 = { version = "0.11.0", features = ["bytes"] }
+argon2 = {version = "0.6.0"}
+
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+clipboard-rs = { version = "0.3.5", features = ["wayland"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 webpki-root-certs = "1.0.11"
