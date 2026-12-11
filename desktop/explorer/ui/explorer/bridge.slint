@@ -1,46 +1,96 @@
 
+import { Theme } from "../../../shared/theme.slint";
+
 export enum EntryType { directory, symlink, file }
-
-export struct DirEntry { name: string, type: EntryType, size: string, preview: image, selected: bool }
-
+export struct DirEntry { name: string, type: EntryType, size: string, preview: image, selected: bool, ext: string }
 export enum Builtin { recent, documents, pictures, videos, downloads, home, music, trash }
-
 export struct SimpleDirEntry {name: string}
-
 export enum View { list, grid, photos }
+
+export struct ExplorerPaneState {
+    current-dir: [string],
+    entries: [DirEntry],
+    search-entries: [SimpleDirEntry],
+    view: View,
+    list-height: length,
+    grid-size: length,
+    searching: bool,
+    filtering: bool,
+    searching-recursive: bool,
+    searching-recursive-in-n: int,
+    recursive-scanning: bool,
+    ripgrepping: bool,
+    compressing: bool,
+    can-read: bool,
+    can-write: bool,
+    can-create-folder: bool,
+    can-rename: bool,
+    can-delete: bool,
+    can-trash: bool,
+    can-copy: bool,
+    can-paste: bool,
+    can-recursive-scan: bool,
+    can-local-path: bool,
+    can-compress: bool,
+    can-hash: bool,
+    can-properties: bool,
+    can-email: bool,
+    can-terminal: bool,
+    name-conflict-open: bool,
+    name-conflict-source: string,
+    name-conflict-destination: string,
+    name-conflict-new-name: string,
+    name-conflict-source-is-directory: bool,
+    name-conflict-destination-is-directory: bool,
+    name-conflict-index: int,
+    name-conflict-count: int,
+    name-conflict-apply-all: bool,
+    name-conflict-renaming: bool,
+}
+
 
 export global ExplorerBridge {
 
-    in-out property <int> selected;
+    in-out property <ExplorerPaneState> left;
+    in-out property <ExplorerPaneState> right;
 
-    in-out property <[string]> current-dir;
-    in-out property <[DirEntry]> entries;
-
-    in-out property <[SimpleDirEntry]> search-entries;
-
-    in-out property <View> view: View.photos;
-    in-out property <length> list-height: 32px;
-    in-out property <length> grid-size: 128px;
     in-out property <bool> relative: true;
     in-out property <bool> split;
+    in-out property <int> focused-split: 0;
 
-    in-out property <bool> searching;
-    in-out property <bool> filtering;
+    in-out property <bool> file-picker: false;
+    in-out property <string> file-picker-label: "Upload files";
 
-    in-out property <bool> searching-recursive;
-    // Number of items in recursive scan
-    in-out property <int> searching-recursive-in-n;
-    in-out property <bool> recursive-scanning;
+    in-out property <bool> show-extensions: true;
+    in-out property <bool> display-icons: true;
+    in-out property <bool> ext-badges-list;
+    in-out property <bool> ext-badges-grid;
+    in-out property <bool> ext-badges-album;
+    in-out property <bool> ext-badges-icon;
+    in-out property <bool> colorize-badges;
 
-    in-out property <bool> ripgrepping;
-    in-out property <bool> compressing;
+    pure callback ext-brush(string) -> brush;
+    pure callback ext-text-color(string) -> color;
+
+    // Number of currently selected files
+    pure callback selected() -> int;
+    // Get index of first item in paths model
+    pure callback get-first() -> int;
+
+    // Shorten a grid-view name that is wider than its cell, keeping the extension visible:
+    pure callback truncate-grid-name(string, string, length, length) -> string;
+
+    callback persist-view(length, length, View);
+    callback focus-split(int);
+    callback open-split();
+    callback hash-file(int);
 
     // Dir navigation
     callback open(DirEntry, int);
     callback up();
     // Navigate to component in current dir
     callback navigate-to-in-current(int);
-    callback search-current(string);
+    callback search-current(string) -> int;
 
     callback scan-recursive();
     callback abort-recursive();
@@ -57,11 +107,15 @@ export global ExplorerBridge {
     callback copy();
     callback cut();
     callback select(int, int);
+    callback add-select(int, int);
     callback toggle-select(int);
     callback select-all();
     callback clear-selection();
 
     callback paste();
+    callback name-conflict-replace(int, bool);
+    callback name-conflict-rename(int, string);
+    callback name-conflict-cancel(int);
     callback delete-items();
     callback trash-items();
     callback rename(int, string);
@@ -71,6 +125,8 @@ export global ExplorerBridge {
     callback properties(int);
     callback terminal();
     callback compress-items(string, bool, string);
+    callback copy-path(int);
+    callback email-item(int);
 
     callback builtin(Builtin);
     pure callback get-dot-pos(int) -> int;
@@ -79,41 +135,36 @@ export global ExplorerBridge {
     // first-row, last-row, first-col, last-col, columns
     callback drag-select(int, int, int, int, int);
 
-    public function zoom-in() {
-        debug("Zoom in");
-
-        if root.view == View.list {
-            root.list-height += 2px;
-        } else {
-            root.grid-size += 2px;
-        }
-    }
-
-    public function zoom-out() {
-        debug("Zoom out");
-        if root.view == View.list {
-            if root.list-height > 28px {
-                root.list-height -= 2px;
-            }
-        } else {
-            if root.grid-size > 28px {
-                root.grid-size -= 2px;
-            }
-        }
-    }
-
     in-out property <int> focus-tick;
     public function focus() {
         root.focus-tick += 1;
     }
+}
 
-    public function toggle-view-mode() {
-        if root.view == View.list {
-            root.view = View.grid;
-        } else if root.view == View.grid {
-            root.view = View.photos;
-        } else {
-            root.view = View.list;
+export component ExtBadge inherits Rectangle {
+    in property <string> ext;
+
+    height: 18px;
+    width: badge-layout.preferred-width;
+    border-radius: 6px;
+    corner-shape: CornerShape.squircle;
+    background: ExplorerBridge.colorize-badges
+        ? ExplorerBridge.ext-brush(root.ext)
+        : Theme.colors.primary-font;
+
+    badge-layout := HorizontalLayout {
+        padding-left: 7px;
+        padding-right: 7px;
+        alignment: center;
+        cross-axis-alignment: center;
+
+        Text {
+            text: root.ext;
+            font-size: 10px;
+            font-weight: 700;
+            color: ExplorerBridge.colorize-badges
+                ? ExplorerBridge.ext-text-color(root.ext)
+                : Theme.colors.primary-col;
         }
     }
 }

@@ -1,0 +1,200 @@
+import {
+    GeneralModal,
+    PlainLineEdit,
+    PrimaryButton,
+    Switch,
+} from "../../../shared/elements.slint";
+import { Theme } from "../../../shared/theme.slint";
+
+export component NameConflictModal inherits GeneralModal {
+    in property <string> source-name;
+    in property <string> destination;
+    in property <bool> destination-is-directory;
+    in property <int> conflict-index;
+    in property <int> conflict-count;
+    in-out property <string> new-name;
+    in-out property <bool> renaming;
+    in-out property <bool> apply-to-all;
+
+    callback replace();
+    callback choose-name();
+
+    on-enter => {
+        if root.renaming && root.new-name != "" {
+            root.choose-name();
+        }
+    }
+
+    Rectangle {
+        height: min(root.renaming ? 360px : 330px, parent.height - 80px);
+        width: min(560px, parent.width - 80px);
+        drop-shadow-color: #00000099;
+        drop-shadow-blur: 28px;
+        background: Theme.colors.primary-col;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: Theme.colors.border-col;
+        clip: true;
+
+        TouchArea {
+            clicked => {}
+        }
+
+        VerticalLayout {
+            padding: 20px;
+            padding-top: 14px;
+            spacing: 12px;
+
+            HorizontalLayout {
+                height: 28px;
+
+                Text {
+                    text: @tr("Name conflict");
+                    font-size: 20px;
+                    color: Theme.colors.primary-font;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+
+                Rectangle { }
+
+                if root.conflict-count > 1: Text {
+                    text: @tr("Item") + " " + (root.conflict-index + 1) + " / " + root.conflict-count;
+                    font-size: 12px;
+                    color: Theme.colors.secondary-font;
+                    vertical-alignment: center;
+                }
+            }
+
+            Text {
+                text: @tr("An item with the same name already exists at the destination.");
+                color: Theme.colors.primary-font;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+
+            VerticalLayout {
+                spacing: 4px;
+
+                Text {
+                    text: root.source-name;
+                    color: Theme.colors.primary-font;
+                    font-size: 14px;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+
+                Text {
+                    text: root.destination;
+                    color: Theme.colors.secondary-font;
+                    font-size: 11px;
+                    overflow: elide;
+                }
+            }
+
+            if !root.renaming: Text {
+                text: root.destination-is-directory
+                    ? @tr("Replacing will permanently overwrite the existing folder and all of its contents.")
+                    : @tr("Replacing will permanently overwrite the existing file.");
+                color: #ff8a9d;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+
+            if root.renaming: VerticalLayout {
+                spacing: 6px;
+
+                Text {
+                    text: @tr("New name at the destination");
+                    color: Theme.colors.secondary-font;
+                    font-size: 12px;
+                }
+
+                Rectangle {
+                    height: 34px;
+                    border-radius: 8px;
+                    background: Theme.colors.third-col;
+                    corner-shape: CornerShape.squircle;
+
+                    PlainLineEdit {
+                        input-text <=> root.new-name;
+                        rejected => { root.on-close(); }
+                        accepted => {
+                            if root.new-name != "" {
+                                root.choose-name();
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !root.renaming && root.conflict-count > 1: HorizontalLayout {
+                height: 32px;
+                spacing: 10px;
+
+                Text {
+                    text: @tr("Replace all remaining conflicts");
+                    color: Theme.colors.primary-font;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+
+                Rectangle { }
+
+                Switch {
+                    checked <=> root.apply-to-all;
+                }
+            }
+
+            Rectangle { }
+
+            if !root.renaming: HorizontalLayout {
+                alignment: end;
+                spacing: 12px;
+
+                PrimaryButton {
+                    text: @tr("Cancel");
+                    alt: true;
+                    clicked => { root.on-close(); }
+                }
+
+                PrimaryButton {
+                    text: @tr("Choose new name");
+                    alt: true;
+                    clicked => {
+                        root.new-name = root.source-name;
+                        root.renaming = true;
+                    }
+                }
+
+                PrimaryButton {
+                    text: @tr("Replace");
+                    clicked => { root.replace(); }
+                }
+            }
+
+            if root.renaming: HorizontalLayout {
+                alignment: end;
+                spacing: 12px;
+
+                PrimaryButton {
+                    text: @tr("Cancel");
+                    alt: true;
+                    clicked => { root.on-close(); }
+                }
+
+                PrimaryButton {
+                    text: @tr("Back");
+                    alt: true;
+                    clicked => { root.renaming = false; }
+                }
+
+                PrimaryButton {
+                    text: @tr("Use new name");
+                    button-enabled: root.new-name != "";
+                    clicked => { root.choose-name(); }
+                }
+            }
+        }
+    }
+}

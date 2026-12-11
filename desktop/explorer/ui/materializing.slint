@@ -1,0 +1,109 @@
+import {
+    GeneralModal,
+    ThemeSelector,
+    Slider,
+} from "../../shared/elements.slint";
+import { Theme } from "../../shared/theme.slint";
+import { Icons } from "../../shared/icons.slint";
+
+export global MaterializingBridge {
+    in-out property <bool> open;
+    in-out property <string> item-name: "q3-report.docx";
+    in-out property <string> item-size: "10.12 MB";
+    in-out property <string> downloaded: "5.12 MB";
+    in-out property <float> progress: 0.5;
+
+    callback cancel();
+}
+
+export component MaterializingModal inherits GeneralModal {
+
+    on-close => { MaterializingBridge.open = false; }
+    on-enter => {}
+    on-focus-lost => {}
+
+    Rectangle {
+
+        width: min(256px, parent.width * 0.8);
+        height: min(256px, parent.width * 0.8);
+        transform-scale: shown ? 1.0 : 0.4;
+        opacity: shown ? 1 : 0;
+        background: Theme.colors.primary-col;
+        border-radius: 24px;
+        corner-shape: CornerShape.squircle;
+        border-width: 1px;
+        border-color: Theme.colors.hover-col;
+        clip: true;
+
+        property <bool> shown: false;
+
+        Timer {
+            interval: 16ms;
+            running: !parent.shown;
+            triggered => { parent.shown = true; }
+        }
+
+        animate width, height, opacity {
+            duration: Theme.animation-speed / 2;
+            easing: Theme.easing;
+        }
+
+        TouchArea { }
+
+        layout := VerticalLayout {
+            alignment: center;
+            cross-axis-alignment: center;
+
+            // Rectangle {
+                //     background: black;
+                //     width: 128px;
+                //     height: 128px;
+                //     border-radius: 24px;
+                //     corner-shape: CornerShape.squircle;
+                // }
+                //
+                // Rectangle {
+                //     height: 20px;
+                // }
+
+                Text {
+                text: MaterializingBridge.item-name;
+                font-size: 13px;
+                font-weight: 500;
+                color: Theme.colors.primary-font;
+            }
+
+            Rectangle {
+                height: 20px;
+            }
+
+            Rectangle {
+                width: 220px;
+
+                VerticalLayout {
+
+                    Slider {
+                        interactive: false;
+                        value: MaterializingBridge.progress;
+                    }
+
+                    HorizontalLayout {
+                        Text {
+                            text: MaterializingBridge.downloaded;
+                            color: Theme.colors.third-font;
+                            font-size: 10px;
+                        }
+
+                        Rectangle { }
+
+                        Text {
+                            text: MaterializingBridge.item-size;
+                            color: Theme.colors.third-font;
+                            font-size: 10px;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

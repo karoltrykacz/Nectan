@@ -1,0 +1,65 @@
+import { Slider, IconButton } from "../../shared/elements.slint";
+import { Theme } from "../../shared/theme.slint";
+import { Icons } from "../../shared/icons.slint";
+
+export struct Job { name: string, progress: string, progress-float: float }
+
+export global JobsBridge {
+
+    callback cancel-job(int);
+}
+
+export component JobItem inherits Rectangle {
+    in property <string> job-name;
+    in property <string> job-progress;
+    in property <float> job-progress-float;
+    in property <bool> cancellable: true;
+
+    callback cancel-job();
+
+    background: ta.pressed ? Theme.colors.fourth-col.with-alpha(0.6) :
+        ta.has-hover ? Theme.colors.fourth-col.with-alpha(0.4) : Theme.colors.third-col.with-alpha(0.5);
+    // transform-scale: ta.pressed ? 0.9875 : 1.0;
+    corner-shape: CornerShape.squircle;
+    backdrop-blur: 3px;
+    border-radius: 12px;
+    height: 48px;
+
+    ta := TouchArea { }
+
+    HorizontalLayout {
+
+        VerticalLayout {
+            cross-axis-alignment: stretch;
+            padding: 12px;
+            padding-top: 10px;
+
+            HorizontalLayout {
+                Text {
+                    text: job-name;
+                    font-size: 13px;
+                    font-weight: 500;
+                    color: Theme.colors.primary-font;
+                }
+
+                if cancellable: cancel-btn := IconButton {
+                    icon: Icons.plus;
+                    icon-size: 16px;
+                    inner-bg: transparent;
+                    rotation: 45deg;
+
+                    clicked => {
+                        cancel-job();
+                    }
+                }
+            }
+
+            Slider {
+                height: 4px;
+                interactive: false;
+                value: job-progress-float;
+                track-color: Theme.colors.fourth-col;
+            }
+        }
+    }
+}

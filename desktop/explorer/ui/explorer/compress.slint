@@ -12,22 +12,28 @@ import { ExplorerBridge } from "bridge.slint";
 import { Icons } from "../../../shared/icons.slint";
 
 export component CompressModal inherits GeneralModal {
-    property <string> archive-name;
+    property <string> archive-name: "archive.zip";
     property <bool> encrypt;
     property <string> password;
     property <string> confirm-password;
     property <bool> passwords-match: !encrypt || (password != "" && password == confirm-password);
+    property <bool> can-compress: archive-name != "" && passwords-match;
 
     callback compress();
 
     compress => {
-        ExplorerBridge.compress-items(archive-name, encrypt, password);
-        root.on-close();
+        if root.can-compress {
+            ExplorerBridge.compress-items(archive-name, encrypt, password);
+            debug("Compress");
+            root.on-close();
+        } else {
+            debug("Couldn't compress");
+        }
     }
 
     Rectangle {
 
-        height: min( encrypt ? 360px : 256px, parent.height - 80px);
+        height: min( encrypt ? 380px : 256px, parent.height - 80px);
         width: min(512px, parent.width - 80px);
         drop-shadow-color: #00000099;
         drop-shadow-blur: 28px;
@@ -177,6 +183,13 @@ export component CompressModal inherits GeneralModal {
                         }
                     }
                 }
+
+                if root.password != "" && root.confirm-password != "" && !root.passwords-match: Text {
+                    text: @tr("Passwords do not match");
+                    font-size: 11px;
+                    font-weight: 600;
+                    color: #ff5a76;
+                }
             }
 
             Rectangle { }
@@ -198,7 +211,7 @@ export component CompressModal inherits GeneralModal {
                 PrimaryButton {
                     text: @tr("Compress");
                     image: Icons.cpu;
-                    button-enabled: root.passwords-match;
+                    button-enabled: root.can-compress;
                     clicked => { root.compress(); }
                 }
             }

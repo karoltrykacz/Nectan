@@ -7,6 +7,8 @@ import {
     PrimaryButton,
     SvgIcon,
     Spinner,
+    MenuPopup,
+    MenuRow,
 } from "../../shared/elements.slint";
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../../shared/theme.slint";
@@ -81,40 +83,6 @@ component ChoiceCard inherits Rectangle {
     }
 }
 
-component Chip inherits Rectangle {
-    in property <string> text;
-    in property <bool> selected;
-    callback clicked;
-
-    horizontal-stretch: 1;
-    height: 28px;
-    border-radius: 14px;
-    corner-shape: CornerShape.squircle;
-    border-width: 1px;
-    border-color: root.selected ? Theme.colors.primary-font : Theme.colors.border-col;
-    background: root.selected ? Theme.colors.third-col
-        : ta.has-hover ? Theme.colors.secondary-col : transparent;
-    transform-scale: ta.pressed ? 0.97 : 1.0;
-
-    animate background, border-color, transform-scale {
-        duration: Theme.animation-speed;
-        easing: Theme.easing;
-    }
-
-    Text {
-        text: root.text;
-        font-size: 12px;
-        font-weight: 500;
-        color: root.selected ? Theme.colors.primary-font : Theme.colors.secondary-font;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-
-    ta := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-}
 
 component FieldLabel inherits Text {
     font-size: 12px;
@@ -185,13 +153,15 @@ export component ShareModal inherits GeneralModal {
         }
     }
 
+    on-close => { ShareModalBridge.open = false; }
+
     HorizontalLayout {
         alignment: center;
         cross-axis-alignment: center;
 
         Rectangle {
-            width: root.small ? 420px : min(440px, parent.width - 160px);
-            height: root.small ? 256px : min(560px, parent.height - 120px);
+            width: root.small ? 420px : min(520px, parent.width - 160px);
+            height: root.small ? 256px : min(420px, parent.height - 120px);
             background: Theme.colors.primary-col;
             border-radius: Theme.config.round-edges ? 24px : 4px;
             corner-shape: CornerShape.squircle;
@@ -200,7 +170,6 @@ export component ShareModal inherits GeneralModal {
             drop-shadow-blur: 24px;
             drop-shadow-color: #00000050;
             drop-shadow-offset-y: 8px;
-            clip: true;
 
             animate width, height {
                 duration: Theme.animation-speed * 2;
@@ -255,7 +224,6 @@ export component ShareModal inherits GeneralModal {
                     border-radius: 10px;
                     corner-shape: CornerShape.squircle;
                     background: Theme.colors.third-col;
-                    clip: true;
 
                     TextInput {
                         x: 12px;
@@ -263,8 +231,6 @@ export component ShareModal inherits GeneralModal {
                         height: parent.height;
                         text: ShareModalBridge.link;
                         read-only: true;
-                        single-line: true;
-                        wrap: no-wrap;
                         color: Theme.colors.primary-font;
                         selection-background-color: Theme.colors.primary-font.with-alpha(0.25);
                         selection-foreground-color: Theme.colors.primary-font;
@@ -307,6 +273,8 @@ export component ShareModal inherits GeneralModal {
                 spacing: 16px;
 
                 VerticalLayout {
+                    alignment: start;
+
                     Text {
                         text: ShareModalBridge.item-name;
                         font-size: 1.5rem;
@@ -324,111 +292,139 @@ export component ShareModal inherits GeneralModal {
                     }
                 }
 
-                ScrollView {
-                    vertical-stretch: 1;
+                VerticalLayout {
+                    padding-right: 16px;
 
-                    VerticalLayout {
-                        width: 100%;
-                        padding-right: 16px;
-                        spacing: 16px;
-                        alignment: start;
+                    Rectangle { }
 
-                        HorizontalLayout {
-                            spacing: 8px;
+                    HorizontalLayout {
+                        spacing: 8px;
 
-                            ChoiceCard {
-                                text: @tr("Anyone with link");
-                                selected: ShareModalBridge.public;
-                                clicked => { ShareModalBridge.public = true; }
+                        ChoiceCard {
+                            width: parent.width / 2;
+                            text: @tr("Anyone with link");
+                            selected: ShareModalBridge.public;
 
-                                SvgIcon {
-                                    source: Icons.globe;
-                                    colorize: ShareModalBridge.public ? Theme.colors.primary-font : Theme.colors.third-font;
-                                }
-                            }
+                            clicked => { ShareModalBridge.public = true; }
 
-                            ChoiceCard {
-                                text: @tr("Invited only");
-                                selected: !ShareModalBridge.public;
-                                clicked => { ShareModalBridge.public = false; }
-
-                                SvgIcon {
-                                    source: Icons.contacts;
-                                    colorize: !ShareModalBridge.public ? Theme.colors.primary-font : Theme.colors.third-font;
-                                }
+                            SvgIcon {
+                                source: Icons.globe;
+                                colorize: ShareModalBridge.public ? Theme.colors.primary-font : Theme.colors.third-font;
                             }
                         }
 
-                        VerticalLayout {
-                            spacing: 8px;
+                        ChoiceCard {
+                            width: parent.width / 2;
+                            text: @tr("Invited only");
+                            selected: !ShareModalBridge.public;
 
-                            SettingsRow {
-                                title: @tr("Expire link");
-                                subtitle: ShareModalBridge.expire-idx == 0
-                                    ? @tr("Link lasts until the file is removed.")
-                                    : @tr("Link stops working after the selected time.");
-                            }
+                            clicked => { ShareModalBridge.public = false; }
 
-                            HorizontalLayout {
-                                spacing: 8px;
-
-                                for label[i] in [@tr("Never"), @tr("1 hour"), @tr("Day"), @tr("Week"), @tr("Month")]: Chip {
-                                    text: label;
-                                    selected: ShareModalBridge.expire-idx == i;
-                                    clicked => { ShareModalBridge.expire-idx = i; }
-                                }
-                            }
-                        }
-
-                        Rectangle {
-                            height: 1px;
-                            background: Theme.colors.fourth-col.with-alpha(0.5);
-                        }
-
-                        SettingsRow {
-                            title: @tr("Password");
-                            subtitle: @tr("Protect access with password.");
-
-                            Switch {
-                                checked <=> ShareModalBridge.protect-with-password;
-                            }
-                        }
-
-                        if ShareModalBridge.protect-with-password: VerticalLayout {
-                            spacing: 6px;
-
-                            FieldLabel {
-                                text: @tr("Password");
-                            }
-
-                            PasswordField {
-                                autofocus: true;
-                                edited(t) => { root.password = t; }
-                                accepted => { confirm.focus-input(); }
-                                rejected => { root.on-close(); }
-                            }
-
-                            Rectangle {
-                                height: 6px;
-                            }
-
-                            FieldLabel {
-                                text: @tr("Confirm password");
-                            }
-
-                            confirm := PasswordField {
-                                edited(t) => { root.confirm-password = t; }
-                                rejected => { root.on-close(); }
-                            }
-
-                            if root.confirm-password != "" && !root.passwords-match: Text {
-                                text: @tr("Passwords do not match");
-                                font-size: 11px;
-                                font-weight: 600;
-                                color: #ff5a76;
+                            SvgIcon {
+                                source: Icons.contacts;
+                                colorize: !ShareModalBridge.public ? Theme.colors.primary-font : Theme.colors.third-font;
                             }
                         }
                     }
+
+                    Rectangle { }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        ChoiceCard {
+                            width: parent.width / 2;
+                            text: @tr("Don't expire");
+                            selected: ShareModalBridge.public;
+
+                            clicked => { ShareModalBridge.public = true; }
+
+                            SvgIcon {
+                                source: Icons.globe;
+                                colorize: ShareModalBridge.public ? Theme.colors.primary-font : Theme.colors.third-font;
+                            }
+                        }
+
+                        ChoiceCard {
+                            width: parent.width / 2;
+                            text: @tr("Expire after");
+                            selected: !ShareModalBridge.public;
+                            clicked => { ShareModalBridge.public = false; }
+
+                            SvgIcon {
+                                source: Icons.contacts;
+                                colorize: !ShareModalBridge.public ? Theme.colors.primary-font : Theme.colors.third-font;
+                            }
+                        }
+                    }
+
+                    Rectangle { }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        ChoiceCard {
+                            width: parent.width / 2;
+                            text: @tr("Without password");
+                            selected: !ShareModalBridge.protect-with-password;
+                            clicked => { ShareModalBridge.protect-with-password = false; }
+
+                            SvgIcon {
+                                source: Icons.eye;
+                                colorize: !ShareModalBridge.protect-with-password ? Theme.colors.primary-font : Theme.colors.third-font;
+                            }
+                        }
+
+                        ChoiceCard {
+                            width: parent.width / 2;
+                            text: @tr("Password protection");
+                            selected: ShareModalBridge.protect-with-password;
+                            clicked => {
+                                ShareModalBridge.protect-with-password = true;
+                            }
+
+                            SvgIcon {
+                                source: Icons.lock;
+                                colorize: ShareModalBridge.protect-with-password ? Theme.colors.primary-font : Theme.colors.third-font;
+                            }
+                        }
+                    }
+
+                    Rectangle { }
+                    // if ShareModalBridge.protect-with-password: VerticalLayout {
+                        //     spacing: 6px;
+                        //
+                        //     FieldLabel {
+                        //         text: @tr("Password");
+                        //     }
+                        //
+                        //     PasswordField {
+                        //         autofocus: true;
+                        //         edited(t) => { root.password = t; }
+                        //         accepted => { confirm.focus-input(); }
+                        //         rejected => { root.on-close(); }
+                        //     }
+                        //
+                        //     Rectangle {
+                        //         height: 6px;
+                        //     }
+                        //
+                        //     FieldLabel {
+                        //         text: @tr("Confirm password");
+                        //     }
+                        //
+                        //     confirm := PasswordField {
+                        //         edited(t) => { root.confirm-password = t; }
+                        //         rejected => { root.on-close(); }
+                        //     }
+                        //
+                        //     if root.confirm-password != "" && !root.passwords-match: Text {
+                        //         text: @tr("Passwords do not match");
+                        //         font-size: 11px;
+                        //         font-weight: 600;
+                        //         color: #ff5a76;
+                        //     }
+                        // }
                 }
 
                 HorizontalLayout {
@@ -462,8 +458,7 @@ export component ShareModal inherits GeneralModal {
 
         Rectangle {
             width: (ShareModalBridge.public || root.small) ? 0px : 332px;
-            height: min(560px, parent.height - 120px);
-            clip: true;
+            height: min(420px, parent.height - 120px);
 
             animate width {
                 duration: Theme.animation-speed * 2;
@@ -521,7 +516,6 @@ export component ShareModal inherits GeneralModal {
                             width: 100%;
                             padding-right: 12px;
                             spacing: 4px;
-                            alignment: start;
 
                             for person[i] in ShareModalBridge.invited: Rectangle {
                                 height: 28px;

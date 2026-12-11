@@ -1,10 +1,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../../shared/theme.slint";
-import {
-    PrimaryButton,
-    PlainLineEdit,
-    LinkButton,
-} from "../../shared/elements.slint";
+import { PlainLineEdit } from "../../shared/elements.slint";
+import { ExplorerBridge, ExtBadge } from "explorer/bridge.slint";
 
 export struct FilterOption {
     name: string,
@@ -20,14 +17,19 @@ export struct FilterColumnData {
     options: [FilterOption],
 }
 
-export global FilterBridge {
-    in property <[FilterColumnData]> columns;
-    in property <int> pending-count;
+export struct FilterState {
+    columns: [FilterColumnData],
+    pending-count: int,
+}
 
-    callback toggled(int /* column */, int /* row */);
-    callback search(int /* column */, string);
-    callback apply();
-    callback clear();
+export global FilterBridge {
+    in-out property <FilterState> left;
+    in-out property <FilterState> right;
+
+    callback toggled(int, int, int);
+    callback search(int, int, string);
+    callback apply(int);
+    callback clear(int);
 }
 
 component FilterCheckBox inherits Rectangle {
@@ -60,10 +62,13 @@ component FilterColumn inherits Rectangle {
     in property <string> title;
     in property <[FilterOption]> options;
     in property <int> column-id;
+    in property <int> split-index;
     in property <bool> searchable: false;
 
-    min-width: 140px;
+    callback activate();
+
     clip: true;
+    width: 256px;
 
     VerticalLayout {
         padding-top: 12px;
@@ -77,6 +82,10 @@ component FilterColumn inherits Rectangle {
             font-weight: 600;
             vertical-alignment: center;
             overflow: elide;
+        }
+
+        Rectangle {
+            height: 8px;
         }
 
         if root.searchable: Rectangle {
@@ -97,7 +106,8 @@ component FilterColumn inherits Rectangle {
                     autofocus: false;
                     placeholder-text: @tr("Search...");
                     edited(t) => {
-                        FilterBridge.search(root.column-id, t);
+                        root.activate();
+                        FilterBridge.search(root.split-index, root.column-id, t);
                     }
                 }
             }
@@ -131,6 +141,7 @@ component FilterColumn inherits Rectangle {
                         padding-left: 14px;
                         padding-right: 14px;
                         spacing: 10px;
+                        cross-axis-alignment: center;
 
                         VerticalLayout {
                             alignment: center;
@@ -139,7 +150,11 @@ component FilterColumn inherits Rectangle {
                             }
                         }
 
-                        Text {
+                        if root.title == "Extension": ExtBadge {
+                            ext: opt.name;
+                        }
+
+                        if root.title != "Extension": Text {
                             text: opt.name;
                             color: Theme.colors.primary-font;
                             font-size: 13px;
@@ -161,8 +176,9 @@ component FilterColumn inherits Rectangle {
                         enabled: opt.visible && !opt.header;
                         mouse-cursor: opt.header ? default : pointer;
                         clicked => {
-                            FilterBridge.toggled(root.column-id, i);
-                            FilterBridge.apply();
+                            root.activate();
+                            FilterBridge.toggled(root.split-index, root.column-id, i);
+                            FilterBridge.apply(root.split-index);
                         }
                     }
                 }
@@ -174,45 +190,39 @@ component FilterColumn inherits Rectangle {
 export component FilterPanel inherits Rectangle {
 
     in property <length> gap: 12px;
+    in property <FilterState> state;
+    in property <int> split-index;
 
+    callback activate();
+
+    width: 100%;
     border-width: 1px;
     border-radius: 20px;
     background: Theme.colors.primary-col;
     border-color: Theme.colors.third-col;
     corner-shape: CornerShape.squircle;
+    clip: true;
 
     VerticalLayout {
         spacing: gap;
 
-        HorizontalLayout {
+        Flickable {
             vertical-stretch: 1;
-            spacing: root.gap;
+            content-width: cols.preferred-width;
 
-            for col[ci] in FilterBridge.columns: FilterColumn {
-                column-id: ci;
-                title: col.title;
-                searchable: col.searchable;
-                options: col.options;
+            cols := HorizontalLayout {
+                spacing: root.gap;
+
+                for col[ci] in root.state.columns: FilterColumn {
+                    column-id: ci;
+                    split-index: root.split-index;
+                    title: col.title;
+                    searchable: col.searchable;
+                    options: col.options;
+                    activate => { root.activate(); }
+                }
             }
         }
 
-        // HorizontalLayout {
-        //     spacing: 16px;
-        //     alignment: start;
-        //     cross-axis-alignment: center;
-        //
-        //     // VerticalLayout {
-        // //     alignment: center;
-        // //     PrimaryButton {
-        // //         text: @tr("Apply all");
-        // //         clicked => { FilterBridge.apply(); }
-        // //     }
-        // // }
-        //
-        //     LinkButton {
-        //         text: @tr("Clear all");
-        //         clicked => { FilterBridge.clear(); }
-        //     }
-        // }
     }
 }

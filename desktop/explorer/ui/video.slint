@@ -9,8 +9,6 @@ import {
     MenuPopup,
     MenuRow,
     StarRating,
-    ShortcutRow,
-    ShortcutsModal,
 } from "../../shared/elements.slint";
 import { WindowBridge } from "../../shared/window.slint";
 import { Icons } from "../../shared/icons.slint";
@@ -84,7 +82,7 @@ component FFMPEGNotFound inherits Rectangle {
 }
 
 export component VideoPlayer inherits Window {
-    title: "Nectan Video Player";
+    title: "Nectan Movies";
     preferred-width: 1080px;
     preferred-height: 720px;
     min-width: 400px;
@@ -480,52 +478,52 @@ export component VideoPlayer inherits Window {
         }
     }
 
-    if root.shortcuts: ShortcutsModal {
-        ShortcutRow {
-            text: @tr("Play / pause");
-            keys: @keys(Space);
-        }
-
-        ShortcutRow {
-            text: @tr("Seek backward 10 seconds");
-            keys: @keys(LeftArrow);
-            alt-keys: @keys(H);
-        }
-
-        ShortcutRow {
-            text: @tr("Seek forward 10 seconds");
-            keys: @keys(RightArrow);
-            alt-keys: @keys(L);
-        }
-
-        ShortcutRow {
-            text: @tr("Volume up");
-            keys: @keys(K);
-            alt-keys: @keys(UpArrow);
-        }
-
-        ShortcutRow {
-            text: @tr("Volume down");
-            keys: @keys(J);
-            alt-keys: @keys(DownArrow);
-        }
-
-        ShortcutRow {
-            text: @tr("Mute");
-            keys: @keys(M);
-        }
-
-        ShortcutRow {
-            text: @tr("Toggle fullscreen");
-            keys: @keys(F11);
-            alt-keys: @keys(F);
-        }
-
-        ShortcutRow {
-            text: @tr("Exit fullscreen");
-            keys: @keys(Escape);
-        }
-
-        on-close => { fs.focus(); root.shortcuts = false; }
-    }
+    // if root.shortcuts: ShortcutsModal {
+    //     ShortcutRow {
+    //         text: @tr("Play / pause");
+    //         keys: @keys(Space);
+    //     }
+    //
+    //     ShortcutRow {
+    //         text: @tr("Seek backward 10 seconds");
+    //         keys: @keys(LeftArrow);
+    //         alt-keys: @keys(H);
+    //     }
+    //
+    //     ShortcutRow {
+    //         text: @tr("Seek forward 10 seconds");
+    //         keys: @keys(RightArrow);
+    //         alt-keys: @keys(L);
+    //     }
+    //
+    //     ShortcutRow {
+    //         text: @tr("Volume up");
+    //         keys: @keys(K);
+    //         alt-keys: @keys(UpArrow);
+    //     }
+    //
+    //     ShortcutRow {
+    //         text: @tr("Volume down");
+    //         keys: @keys(J);
+    //         alt-keys: @keys(DownArrow);
+    //     }
+    //
+    //     ShortcutRow {
+    //         text: @tr("Mute");
+    //         keys: @keys(M);
+    //     }
+    //
+    //     ShortcutRow {
+    //         text: @tr("Toggle fullscreen");
+    //         keys: @keys(F11);
+    //         alt-keys: @keys(F);
+    //     }
+    //
+    //     ShortcutRow {
+    //         text: @tr("Exit fullscreen");
+    //         keys: @keys(Escape);
+    //     }
+    //
+    //     on-close => { fs.focus(); root.shortcuts = false; }
+    // }
 }

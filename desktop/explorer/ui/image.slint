@@ -1,3 +1,4 @@
+import { ScrollView } from "std-widgets.slint";
 import { Theme, ThemeAnimator } from "../../shared/theme.slint";
 import { Properties, PropertiesBridge } from "../../shared/properties.slint";
 import {
@@ -10,10 +11,12 @@ import {
     GlassPanel,
     GeneralModal,
     MenuRow,
+    MenuPopup,
+    StarRating,
 } from "../../shared/elements.slint";
 import { WindowBridge } from "../../shared/window.slint";
 import { Icons } from "../../shared/icons.slint";
-import { MenuPopup } from "sidebar.slint";
+import { ShortcutsModal } from "../../shared/keys_shared.slint";
 
 export enum ViewMode {
     contain,
@@ -21,6 +24,7 @@ export enum ViewMode {
 }
 
 export struct ProbedColor { color: color, hex: string }
+
 
 component EditSlider inherits VerticalLayout {
     in property <string> label;
@@ -75,37 +79,162 @@ component CropHandle inherits Rectangle {
     }
 }
 
-component ShortcutsModal inherits GeneralModal {
+component AspectChip inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked;
 
-    init => { self.focus(); }
+    width: Math.max(38px, label.preferred-width + 16px);
+    height: 28px;
+    border-radius: 14px;
+    background: root.selected ? #fff3 : ta.has-hover ? #fff2 : transparent;
+    border-width: 1px;
+    border-color: root.selected ? #fff7 : #fff2;
 
-    Rectangle {
-        width: min(720px, parent.width - 40px);
-        height: min(480px,parent.height - 40px);
+    label := Text {
+        text: root.text;
+        color: root.selected ? Colors.white : #d8d8d8;
+        font-size: 11px;
+        font-weight: root.selected ? 600 : 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component BackgroundColorPicker inherits VerticalLayout {
+    in-out property <color> value: #000000;
+    callback committed(color);
+
+    property <float> hue: 0;
+    property <float> saturation: 0;
+    property <float> brightness: 0;
+    property <bool> changing: false;
+
+    spacing: 12px;
+
+    function read-color() {
+        let hsv = root.value.to-hsv();
+        root.hue = hsv.hue;
+        root.saturation = hsv.saturation;
+        root.brightness = hsv.value;
+    }
+
+    function update-color() {
+        root.changing = true;
+        root.value = Colors.hsv(root.hue, root.saturation, root.brightness, 1.0);
+        root.changing = false;
+    }
+
+    function update-sv(x: float, y: float) {
+        root.saturation = Math.clamp(x, 0, 1);
+        root.brightness = 1 - Math.clamp(y, 0, 1);
+        root.update-color();
+    }
+
+    function update-hue(x: float) {
+        root.hue = Math.clamp(x, 0, 1) * 360;
+        root.update-color();
+    }
+
+    init => { root.read-color(); }
+
+    changed value => {
+        if (!root.changing) {
+            root.read-color();
+        }
+    }
+
+    sv-pad := Rectangle {
+        height: 176px;
         clip: true;
-        corner-shape: CornerShape.squircle;
-        drop-shadow-color: #00000099;
-        drop-shadow-blur: 28px;
-        background: Theme.colors.primary-col;
-        border-radius: 24px;
-        border-width: 1px;
-        border-color: Theme.colors.border-col;
+        border-radius: 10px;
+        background: Colors.hsv(root.hue, 1, 1, 1);
 
-        TouchArea {
-            clicked => {}
+        Rectangle {
+            background: @linear-gradient(90deg, #ffffff 0%, #ffffff00 100%);
         }
 
-        VerticalLayout {
-            padding: 20px;
-            Text {
-                font-size: 1.5rem;
-                font-weight: 600;
-                text: @tr("Shortcuts");
-                color: Theme.colors.primary-font;
+        Rectangle {
+            background: @linear-gradient(180deg, #00000000 0%, #000000 100%);
+        }
+
+        Rectangle {
+            width: 16px;
+            height: 16px;
+            x: root.saturation * sv-pad.width - self.width / 2;
+            y: (1 - root.brightness) * sv-pad.height - self.height / 2;
+            border-radius: 8px;
+            border-width: 2px;
+            border-color: Colors.white;
+            background: transparent;
+            drop-shadow-blur: 4px;
+            drop-shadow-color: #0008;
+        }
+
+        TouchArea {
+            mouse-cursor: crosshair;
+
+            pointer-event(e) => {
+                if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                    root.update-sv(self.mouse-x / sv-pad.width, self.mouse-y / sv-pad.height);
+                }
+                if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) {
+                    root.committed(root.value);
+                }
+            }
+
+            moved => {
+                if (self.pressed) {
+                    root.update-sv(self.mouse-x / sv-pad.width, self.mouse-y / sv-pad.height);
+                }
+            }
+        }
+    }
+
+    hue-bar := Rectangle {
+        height: 22px;
+        border-radius: 7px;
+        background: @linear-gradient(90deg, #ff0000 0%, #ffff00 16.66%, #00ff00 33.33%, #00ffff 50%, #0000ff 66.66%, #ff00ff 83.33%, #ff0000 100%);
+
+        Rectangle {
+            x: root.hue / 360 * (hue-bar.width - self.width);
+            y: -2px;
+            width: 8px;
+            height: 26px;
+            border-radius: 4px;
+            border-width: 2px;
+            border-color: Colors.white;
+            background: Colors.hsv(root.hue, 1, 1, 1);
+            drop-shadow-blur: 4px;
+            drop-shadow-color: #0008;
+        }
+
+        TouchArea {
+            mouse-cursor: ew-resize;
+
+            pointer-event(e) => {
+                if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                    root.update-hue(self.mouse-x / hue-bar.width);
+                }
+                if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) {
+                    root.committed(root.value);
+                }
+            }
+
+            moved => {
+                if (self.pressed) {
+                    root.update-hue(self.mouse-x / hue-bar.width);
+                }
             }
         }
     }
 }
+
 
 export component ImageViewer inherits Window {
     title: "Nectan Image Viewer";
@@ -145,6 +274,12 @@ export component ImageViewer inherits Window {
     in-out property <float> crop-y: 0;
     in-out property <float> crop-w: 1;
     in-out property <float> crop-h: 1;
+    property <float> crop-aspect: 0;
+
+    in-out property <bool> picking-bg-color: false;
+    in-out property <color> viewer-background: Theme.colors.primary-col;
+    property <length> panel-width: 320px;
+    callback background-changed(color);
 
     in-out property <bool> picking-color: false;
     property <bool> probe-over: false;
@@ -172,7 +307,7 @@ export component ImageViewer inherits Window {
     in-out property <bool> idle: false;
     property <bool> z-held: false;
     property <float> drag-start-zoom: 1.0;
-    property <bool> ui-visible: !root.idle || root.editing || root.cropping;
+    property <bool> ui-visible: !root.idle || root.editing || root.cropping || root.picking-bg-color;
 
     callback previous-requested();
     callback next-requested();
@@ -288,6 +423,7 @@ export component ImageViewer inherits Window {
     function close-tools() {
         root.cropping = false;
         root.editing = false;
+        root.picking-bg-color = false;
         root.picking-color = false;
     }
 
@@ -341,6 +477,7 @@ export component ImageViewer inherits Window {
             root.crop-y = 0;
             root.crop-w = 1;
             root.crop-h = 1;
+            root.crop-aspect = 0;
             root.cropping = true;
         }
     }
@@ -360,6 +497,7 @@ export component ImageViewer inherits Window {
         root.crop-h = h;
         root.crop-x = (1 - w) / 2;
         root.crop-y = (1 - h) / 2;
+        root.crop-aspect = a;
     }
 
     function move-crop(dx: length, dy: length) {
@@ -369,6 +507,7 @@ export component ImageViewer inherits Window {
 
     function resize-crop(left: bool, top: bool, dx: length, dy: length) {
         let m = 0.05;
+        root.crop-aspect = -1;
         let ndx = dx / root.box-w;
         let ndy = dy / root.box-h;
         if (left) {
@@ -586,6 +725,7 @@ export component ImageViewer inherits Window {
 
         NectanAppFrame {
             maximized: root.maximized || root.full-screen;
+            background: root.viewer-background;
 
             viewport := Rectangle {
                 clip: true;
@@ -813,15 +953,17 @@ export component ImageViewer inherits Window {
             }
 
             if root.loading: Rectangle {
+                width: viewport.width;
+                height: viewport.height;
                 Spinner { }
             }
 
             IconButton {
                 shown: root.ui-visible && !root.cropping;
-                inner-bg: self.hovered ? #0008 : #0003;
                 x: 16px;
                 y: (parent.height - self.height) / 2;
                 icon: Icons.chevron-left;
+                inner-bg: self.hovered ? #0008 : #0003;
                 colorize: #f1f1f1;
                 clicked => { root.go-previous(); }
             }
@@ -829,7 +971,7 @@ export component ImageViewer inherits Window {
             IconButton {
                 shown: root.ui-visible && !root.cropping;
                 inner-bg: self.hovered ? #0008 : #0003;
-                x: parent.width - self.width - 16px - (root.editing ? 264px : 0px);
+                x: viewport.width - self.width - 16px;
                 y: (parent.height - self.height) / 2;
                 icon: Icons.chevron-right;
                 colorize: #f1f1f1;
@@ -838,7 +980,7 @@ export component ImageViewer inherits Window {
 
             Rectangle {
                 visible: root.ui-visible;
-                width: 100%;
+                width: viewport.width;
                 x: 0;
                 y: 0;
                 background: @linear-gradient(180deg, #000c 0%, #0008 40%, #0000 100%);
@@ -859,6 +1001,15 @@ export component ImageViewer inherits Window {
                             font-weight: 600;
                             color: #f1f1f1;
                             overflow: elide;
+                        }
+
+                        HorizontalLayout {
+                            alignment: start;
+                            StarRating { }
+                        }
+
+                        Rectangle {
+                            height: 4px;
                         }
 
                         Text {
@@ -911,7 +1062,7 @@ export component ImageViewer inherits Window {
                 shown: root.ui-visible;
                 activity => { root.poke(); }
                 y: parent.height - self.height - 20px;
-                x: (parent.width - self.width) / 2;
+                x: (viewport.width - self.width) / 2;
                 width: tools-bar.preferred-width + 20px;
                 height: 36px;
 
@@ -997,30 +1148,6 @@ export component ImageViewer inherits Window {
                         }
                     }
 
-                    // IconButton {
-                    //     icon: Icons.print;
-                    //     icon-size: 16px;
-                    //     inner-bg: self.hovered ? Theme.colors.third-col.with-alpha(0.5) : transparent;
-                    //     colorize: #f1f1f1;
-                    //     clicked => { root.print-requested(); }
-                    // }
-                    // if root.can-edit: IconButton {
-                    //     icon: Icons.crop;
-                    //     icon-size: 16px;
-                    //     inner-bg: self.hovered ? #fff2 : transparent;
-                    //     colorize: #f1f1f1;
-                    //     clicked => { root.toggle-crop(); }
-                    // }
-                    //
-                    // if root.can-edit: IconButton {
-                    //     icon: Icons.edit;
-                    //     icon-size: 16px;
-                    //     inner-bg: self.hovered ? #fff2 : transparent;
-                    //     colorize: #f1f1f1;
-                    //     clicked => { root.editing = !root.editing; }
-                    // }
-
-
                     IconButton {
                         icon: root.full-screen ? Icons.exit-fullscreen : Icons.fullscreen;
                         icon-size: 16px;
@@ -1056,6 +1183,18 @@ export component ImageViewer inherits Window {
                             }
 
                             MenuRow {
+                                text: @tr("Background");
+                                icon: Icons.pictures;
+                                clicked => {
+                                    root.editing = false;
+                                    root.cropping = false;
+                                    root.picking-color = false;
+                                    root.picking-bg-color = true;
+                                    menu-popup.close();
+                                }
+                            }
+
+                            MenuRow {
                                 text: @tr("Print");
                                 icon: Icons.print;
                                 clicked => {
@@ -1067,6 +1206,9 @@ export component ImageViewer inherits Window {
                                 text: @tr("Edit");
                                 icon: Icons.edit;
                                 clicked => {
+                                    root.cropping = false;
+                                    root.picking-bg-color = false;
+                                    root.editing = true;
                                     menu-popup.close();
                                 }
                             }
@@ -1075,6 +1217,8 @@ export component ImageViewer inherits Window {
                                 text: @tr("Crop");
                                 icon: Icons.crop;
                                 clicked => {
+                                    root.picking-bg-color = false;
+                                    root.toggle-crop();
                                     menu-popup.close();
                                 }
                             }
@@ -1087,139 +1231,321 @@ export component ImageViewer inherits Window {
                 shown: root.ui-visible;
                 activity => { root.poke(); }
                 y: parent.height - self.height - 20px;
-                x: (parent.width - self.width) / 2;
-                width: crop-bar.preferred-width + 16px;
-                height: 36px;
+                x: (viewport.width - self.width) / 2;
+                width: crop-bar.preferred-width;
+                height: 48px;
 
                 crop-bar := HorizontalLayout {
                     padding: 8px;
                     spacing: 4px;
                     alignment: center;
+                    cross-axis-alignment: center;
+
+                    AspectChip {
+                        text: @tr("Free");
+                        selected: root.crop-aspect <= 0;
+                        clicked => { root.set-aspect(0); }
+                    }
+
+                    AspectChip {
+                        text: "1:1";
+                        selected: root.crop-aspect == 1;
+                        clicked => { root.set-aspect(1); }
+                    }
+
+                    AspectChip {
+                        text: "4:3";
+                        selected: root.crop-aspect == 4.0 / 3.0;
+                        clicked => { root.set-aspect(4.0 / 3.0); }
+                    }
+
+                    AspectChip {
+                        text: "3:2";
+                        selected: root.crop-aspect == 1.5;
+                        clicked => { root.set-aspect(1.5); }
+                    }
+
+                    AspectChip {
+                        text: "16:9";
+                        selected: root.crop-aspect == 16.0 / 9.0;
+                        clicked => { root.set-aspect(16.0 / 9.0); }
+                    }
+
+                    AspectChip {
+                        text: "9:16";
+                        selected: root.crop-aspect == 9.0 / 16.0;
+                        clicked => { root.set-aspect(9.0 / 16.0); }
+                    }
+
+                    Rectangle {
+                        width: 8px;
+                    }
+
+                    PrimaryButton {
+                        text: @tr("Cancel");
+                        image: Icons.close;
+                        alt: true;
+                        image-size: 14px;
+                        clicked => { root.crop-apply(); }
+                    }
+
+                    PrimaryButton {
+                        text: @tr("Confirm");
+                        image: Icons.crop;
+                        image-size: 14px;
+                        clicked => { root.crop-apply(); }
+                    }
                 }
             }
 
-            GlassPanel {
-                opacity: root.editing ? 1.0 : 0.0;
-                visible: self.opacity > 0.01;
-                activity => { root.poke(); }
-                x: root.editing ? parent.width - self.width - 16px : parent.width;
-                y: 84px;
-                width: 220px;
-                height: edit-col.preferred-height + 24px;
-                animate opacity { duration: 160ms; }
+            if root.editing || root.picking-bg-color: Rectangle {
+                x: parent.width - self.width;
+                y: 0px;
+                width: root.panel-width;
+                height: parent.height;
+                background: Theme.colors.primary-col;
 
-                edit-col := VerticalLayout {
-                    padding-top: 12px;
-                    padding: 16px;
-                    spacing: 8px;
+                Rectangle {
+                    x: 0px;
+                    width: 1px;
+                    background: Theme.colors.fourth-col;
+                }
 
-                    EditSlider {
-                        label: @tr("Brightness");
-                        value <=> root.brightness;
-                        minimum: -100;
-                        changed => { root.edits-changed(); }
-                    }
-
-                    EditSlider {
-                        label: @tr("Contrast");
-                        value <=> root.contrast;
-                        minimum: -100;
-                        changed => { root.edits-changed(); }
-                    }
-
-                    EditSlider {
-                        label: @tr("Hue");
-                        value <=> root.hue;
-                        minimum: 0;
-                        maximum: 360;
-                        changed => { root.edits-changed(); }
-                    }
-
-                    EditSlider {
-                        label: @tr("Blur");
-                        minimum: 0;
-                        maximum: 10;
-                        value <=> root.blur;
-                        changed => { root.edits-changed(); }
-                    }
-
-                    EditSlider {
-                        label: @tr("Sharpen");
-                        minimum: 0;
-                        maximum: 10;
-                        value <=> root.sharpen;
-                        changed => { root.edits-changed(); }
-                    }
+                VerticalLayout {
 
                     HorizontalLayout {
-                        spacing: 4px;
-                        alignment: space-between;
-
-                        IconButton {
-                            icon: Icons.rotate-left;
-                            icon-size: 16px;
-                            inner-bg: self.hovered ? Theme.colors.third-col.with-alpha(0.5) : transparent;
-                            colorize: #f1f1f1;
-                            clicked => { root.turns -= 1; }
-                        }
-
-                        IconButton {
-                            icon: Icons.rotate-right;
-                            icon-size: 16px;
-                            inner-bg: self.hovered ? Theme.colors.third-col.with-alpha(0.5) : transparent;
-                            colorize: #f1f1f1;
-                            clicked => { root.turns += 1; }
-                        }
-
-                        IconButton {
-                            icon: Icons.flip-horizontal;
-                            icon-size: 16px;
-                            inner-bg: self.hovered ? Theme.colors.third-col.with-alpha(0.5) : transparent;
-                            colorize: #f1f1f1;
-                            clicked => { root.flip-horizontal(); }
-                        }
-
-                        IconButton {
-                            icon: Icons.flip-horizontal;
-                            rotation: 90deg;
-                            icon-size: 16px;
-                            inner-bg: self.hovered ? Theme.colors.third-col.with-alpha(0.5) : transparent;
-                            colorize: #f1f1f1;
-                            clicked => { root.flip-vertical(); }
-                        }
-
-                        IconButton {
-                            icon: Icons.invert;
-                            icon-size: 16px;
-                            inner-bg: self.hovered ? Theme.colors.third-col.with-alpha(0.5) : transparent;
-                            colorize: #f1f1f1;
-                            clicked => { root.invert = !root.invert; root.edits-changed(); }
-                        }
-                    }
-
-                    HorizontalLayout {
-                        alignment: end;
+                        padding-left: 20px;
+                        padding-right: 16px;
+                        padding-top: 16px;
                         spacing: 12px;
 
-                        PrimaryButton {
-                            alt: true;
-                            text: @tr("Cancel");
-                            image: Icons.close;
-                            image-size: 14px;
-
-                            clicked => {
-                                root.reset-edit-values();
-                                root.turns = 0;
-                                root.editing = false;
-                                root.edit-cancelled();
-                            }
+                        Text {
+                            text: root.editing ? @tr("Edit image") : @tr("Viewer background");
+                            color: Theme.colors.primary-font;
+                            font-size: 16px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
                         }
 
-                        PrimaryButton {
-                            text: @tr("Save as");
-                            image: Icons.save;
+                        VerticalLayout {
+                            alignment: center;
+                            IconButton {
+                                icon: Icons.close;
+                                icon-size: 16px;
+                                colorize: Theme.colors.primary-font;
+                                clicked => {
+                                    if (root.editing) {
+                                        root.reset-edit-values();
+                                        root.turns = 0;
+                                        root.edit-cancelled();
+                                    }
+                                    root.editing = false;
+                                    root.picking-bg-color = false;
+                                }
+                            }
+                        }
+                    }
 
-                            clicked => { root.save-requested(); }
+                    if root.editing: VerticalLayout {
+
+                        ScrollView {
+
+                            edit-col := VerticalLayout {
+                                alignment: start;
+                                width: 100%;
+                                padding: 20px;
+                                spacing: 12px;
+
+                                EditSlider {
+                                    label: @tr("Brightness");
+                                    value <=> root.brightness;
+                                    minimum: -100;
+                                    changed => { root.edits-changed(); }
+                                }
+
+                                EditSlider {
+                                    label: @tr("Contrast");
+                                    value <=> root.contrast;
+                                    minimum: -100;
+                                    changed => { root.edits-changed(); }
+                                }
+
+                                EditSlider {
+                                    label: @tr("Hue");
+                                    value <=> root.hue;
+                                    minimum: 0;
+                                    maximum: 360;
+                                    changed => { root.edits-changed(); }
+                                }
+
+                                EditSlider {
+                                    label: @tr("Blur");
+                                    minimum: 0;
+                                    maximum: 10;
+                                    value <=> root.blur;
+                                    changed => { root.edits-changed(); }
+                                }
+
+                                EditSlider {
+                                    label: @tr("Sharpen");
+                                    minimum: 0;
+                                    maximum: 10;
+                                    value <=> root.sharpen;
+                                    changed => { root.edits-changed(); }
+                                }
+
+                                Text {
+                                    text: @tr("Transform");
+                                    color: Theme.colors.third-font;
+                                    font-size: 11.5px;
+                                    font-weight: 500;
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 4px;
+                                    alignment: space-between;
+
+                                    IconButton {
+                                        icon: Icons.rotate-left;
+                                        icon-size: 16px;
+                                        inner-bg: self.hovered ? Theme.colors.third-col.with-alpha(0.5) : transparent;
+                                        colorize: Theme.colors.primary-font;
+                                        clicked => { root.turns -= 1; }
+                                    }
+
+                                    IconButton {
+                                        icon: Icons.rotate-right;
+                                        icon-size: 16px;
+                                        inner-bg: self.hovered ? Theme.colors.third-col.with-alpha(0.5) : transparent;
+                                        colorize: Theme.colors.primary-font;
+                                        clicked => { root.turns += 1; }
+                                    }
+
+                                    IconButton {
+                                        icon: Icons.flip-horizontal;
+                                        icon-size: 16px;
+                                        inner-bg: self.hovered ? Theme.colors.third-col.with-alpha(0.5) : transparent;
+                                        colorize: Theme.colors.primary-font;
+                                        clicked => { root.flip-horizontal(); }
+                                    }
+
+                                    IconButton {
+                                        icon: Icons.flip-horizontal;
+                                        rotation: 90deg;
+                                        icon-size: 16px;
+                                        inner-bg: self.hovered ? Theme.colors.third-col.with-alpha(0.5) : transparent;
+                                        colorize: Theme.colors.primary-font;
+                                        clicked => { root.flip-vertical(); }
+                                    }
+
+                                    IconButton {
+                                        icon: Icons.invert;
+                                        icon-size: 16px;
+                                        inner-bg: self.hovered ? Theme.colors.third-col.with-alpha(0.5) : transparent;
+                                        colorize: Theme.colors.primary-font;
+                                        clicked => { root.invert = !root.invert; root.edits-changed(); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if root.picking-bg-color: ScrollView {
+                        vertical-stretch: 1;
+
+                        VerticalLayout {
+                            alignment: start;
+                            width: 100%;
+                            padding: 20px;
+                            spacing: 16px;
+
+                            BackgroundColorPicker {
+                                value <=> root.viewer-background;
+                                committed(c) => { root.background-changed(c); }
+                            }
+
+                            Text {
+                                text: @tr("Presets");
+                                color: Theme.colors.third-font;
+                                font-size: 11.5px;
+                                font-weight: 500;
+                            }
+
+                            HorizontalLayout {
+                                spacing: 8px;
+
+                                for c in [#121212, #000000, #ffffff, #e5e5e5]: Rectangle {
+                                    height: 44px;
+                                    horizontal-stretch: 1;
+                                    border-radius: 9px;
+                                    background: c;
+                                    border-width: root.viewer-background == c ? 2px : 1px;
+                                    border-color: root.viewer-background == c ? Theme.colors.primary-font : Theme.colors.border-col;
+
+                                    TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            root.viewer-background = c;
+                                            root.background-changed(c);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if root.editing || root.picking-bg-color: Rectangle {
+                        height: 68px;
+
+                        Rectangle {
+                            x: 0px;
+                            y: 0px;
+                            height: 1px;
+                            background: Theme.colors.fourth-col;
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 20px;
+                            padding-right: 20px;
+                            spacing: 10px;
+                            alignment: end;
+
+                            if root.editing: VerticalLayout {
+                                alignment: center;
+                                PrimaryButton {
+                                    alt: true;
+                                    text: @tr("Cancel");
+                                    image: Icons.close;
+                                    image-size: 14px;
+                                    clicked => {
+                                        root.reset-edit-values();
+                                        root.turns = 0;
+                                        root.editing = false;
+                                        root.edit-cancelled();
+                                    }
+                                }
+                            }
+
+                            if root.editing: VerticalLayout {
+                                alignment: center;
+                                PrimaryButton {
+                                    text: @tr("Save");
+                                    image: Icons.save;
+                                    clicked => { root.save-requested(); }
+                                }
+                            }
+
+                            if root.picking-bg-color: VerticalLayout {
+                                alignment: center;
+                                PrimaryButton {
+                                    text: @tr("Accept");
+                                    clicked => {
+                                        root.background-changed(root.viewer-background);
+                                        root.picking-bg-color = false;
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1230,6 +1556,7 @@ export component ImageViewer inherits Window {
     if PropertiesBridge.open: Properties {
         restore-focus => { fs.focus(); }
     }
+
     if root.shortcuts: ShortcutsModal {
         on-close => { fs.focus(); root.shortcuts = false; }
     }

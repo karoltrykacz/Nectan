@@ -20,7 +20,7 @@ export global EssentialsBridge {
     callback essentials();
 
     in-out property <bool> essentials-select;
-    in-out property <int> essentials-cursor: -1;
+    in-out property <int> essentials-cursor: 0;
 
     essentials => {
         essentials-cursor = essentials-data.length / 2;

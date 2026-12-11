@@ -1,0 +1,181 @@
+import { DirEntry, ExplorerPaneState } from "bridge.slint";
+import {
+    MenuPopup,
+    MenuSeparator,
+    MenuRow,
+} from "../../../shared/elements.slint";
+import { ExplorerBridge, EntryType } from "bridge.slint";
+import { Theme } from "../../../shared/theme.slint";
+import { Icons } from "../../../shared/icons.slint";
+import {
+    OpenWithBridge,
+} from "../../../shared/open_with.slint";
+
+export component ContextMenu inherits Rectangle {
+    in property <DirEntry> entry;
+    in property <int> entry-idx;
+    in property <bool> empty: false;
+    in property <ExplorerPaneState> state;
+
+    callback action(string);
+    callback activate();
+
+    property <length> menu-width: 256px;
+    property <length> menu-height: 420px;
+
+    property <length> pop-x: 0px;
+    property <length> pop-y: 0px;
+
+    public function open(mx: length, my: length, bound-w: length, bound-h: length) {
+        root.pop-x = max(0px, min(mx, bound-w - root.menu-width));
+        root.pop-y = max(0px, min(my, bound-h - root.menu-height));
+        popup.show();
+        xd.show();
+    }
+    xd := MenuPopup { }
+
+    popup := PopupWindow {
+        x: root.pop-x;
+        y: root.pop-y;
+        width: root.menu-width;
+        height: root.menu-height;
+        close-policy: close-on-click-outside;
+
+        Rectangle {
+            background: Theme.colors.primary-col.with-alpha(0.5);
+            backdrop-blur: 10px;
+            border-radius: 20px;
+            corner-shape: CornerShape.squircle;
+            border-width: 1px;
+            border-color: Theme.colors.border-col;
+            drop-shadow-color: #00000099;
+            drop-shadow-blur: 20px;
+            clip: true;
+
+            VerticalLayout {
+                padding: 6px;
+
+                if root.empty && root.state.can-create-folder: MenuRow {
+                    icon: Icons.directory;
+                    text: @tr("New folder");
+                    clicked => {
+                        root.activate();
+                        ExplorerBridge.new-folder();
+                        popup.close();
+                    }
+                }
+
+                if root.empty: MenuSeparator { }
+
+                if !root.empty: MenuRow {
+                    icon: Icons.link;
+                    text: @tr("Open");
+                    clicked => { root.action("open"); popup.close(); }
+                }
+
+                if !root.empty && root.state.can-local-path: MenuRow {
+                    text: @tr("Open with");
+                    clicked => {
+                        OpenWithBridge.open = true;
+                        popup.close();
+                    }
+                }
+
+                if !root.empty && entry.type == EntryType.symlink: MenuRow {
+                    text: @tr("Open location");
+                    icon: Icons.link;
+                    clicked => { root.action("open"); popup.close(); }
+                }
+
+                if !root.empty: MenuSeparator { }
+
+                if !root.empty && root.state.can-copy && root.state.can-delete: MenuRow {
+                    text: @tr("Cut");
+                    icon: Icons.cut;
+                    clicked => { root.action("cut"); popup.close(); }
+                }
+
+                if !root.empty && root.state.can-copy: MenuRow {
+                    text: @tr("Copy");
+                    icon: Icons.copy;
+                    clicked => { root.action("copy"); popup.close(); }
+                }
+
+                if !root.empty && root.state.can-rename: MenuRow {
+                    text: @tr("Rename");
+                    icon: Icons.edit;
+                    clicked => { root.action("rename"); popup.close(); }
+                }
+
+                if !root.empty && root.state.can-compress: MenuRow {
+                    text: @tr("Compress");
+                    icon: Icons.cpu;
+                    clicked => { root.action("compress"); popup.close(); }
+                }
+
+                if !root.empty: MenuSeparator { }
+
+                if !root.empty: MenuRow {
+                    icon: Icons.send;
+                    text: @tr("Send with Nectan");
+                }
+
+                if !root.empty && root.state.can-email: MenuRow {
+                    text: @tr("Email");
+                    icon: Icons.email;
+                    clicked => { root.action("email"); popup.close(); }
+                }
+
+                if !root.empty: MenuSeparator { }
+
+                if root.empty && root.state.can-paste: MenuRow {
+                    text: @tr("Paste");
+                    icon: Icons.clipboard;
+                    clicked => {
+                        root.activate();
+                        ExplorerBridge.paste();
+                        popup.close();
+                    }
+                }
+
+                if root.empty: MenuSeparator { }
+
+                if !root.empty && root.state.can-trash: MenuRow {
+                    text: @tr("Move to trash");
+                    icon: Icons.trash;
+                    clicked => { root.action("trash"); popup.close(); }
+                }
+
+                if !root.empty && root.state.can-delete: MenuRow {
+                    text: @tr("Delete permanently");
+                    icon: Icons.close;
+                    clicked => { root.action("delete-permanently"); popup.close(); }
+                }
+
+                if !root.empty: MenuSeparator { }
+
+                if !root.empty && root.state.can-properties: MenuRow {
+                    text: @tr("Properties");
+                    icon: Icons.info;
+                    clicked => { root.activate(); ExplorerBridge.properties(entry-idx); popup.close(); }
+                }
+
+                if !root.empty: MenuRow {
+                    text: @tr("Copy path");
+                    icon: Icons.paperclip;
+                    clicked => { root.action("copy-path"); popup.close(); }
+                }
+
+                if !root.empty && entry.type == EntryType.file && root.state.can-hash: MenuRow {
+                    text: @tr("Hash");
+                    icon: Icons.hash;
+                    clicked => {
+                        root.activate();
+                        ExplorerBridge.hash-file(root.entry-idx);
+                        popup.close();
+                    }
+                }
+            }
+        }
+    }
+}

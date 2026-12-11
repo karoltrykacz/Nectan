@@ -4,6 +4,10 @@ import {
     MenuRow,
     SearchBar,
     MenuSeparator,
+    MenuPopup,
+    Spinner,
+    Slider,
+    TextButton,
 } from "../../shared/elements.slint";
 import { ColorPicker } from "../../shared/color_picker.slint";
 import { DeviceItem } from "devices.slint";
@@ -24,64 +28,10 @@ import {
 import { DrivesBridge } from "drives.slint";
 import { CommandBridge } from "command.slint";
 import { ServerBridge } from "server.slint";
+import { TextMessageEditor } from "../../shared/transfer_offer_modal.slint";
+import { ScrollView } from "std-widgets.slint";
+import { JobItem } from "jobs.slint";
 
-export component MenuPopup inherits Rectangle {
-    in property <length> menu-width: 224px;
-    in property <length> gap: 8px;
-    in property <length> x-offset: -4px;
-
-    public function show() {
-        popup.show();
-    }
-
-    public function close() {
-        popup.close();
-    }
-
-    popup := PopupWindow {
-        x: root.x-offset;
-        y: -self.height - root.gap;
-        width: root.menu-width;
-        height: lay.preferred-height;
-        close-policy: close-on-click-outside;
-
-        panel := Rectangle {
-            y: shown ? 0px : 8px;
-            opacity: shown ? 1.0 : 0.0;
-            transform-scale-x: shown ? 1.0 : 0.96;
-            transform-scale-y: shown ? 1.0 : 0.96;
-            transform-origin: { x: 0px, y: self.height };
-            background: Theme.colors.primary-col.with-alpha(0.5);
-            backdrop-blur: 10px;
-            border-radius: 20px;
-            corner-shape: CornerShape.squircle;
-            border-width: 1px;
-            border-color: Theme.colors.border-col;
-            clip: true;
-
-            property <bool> shown: false;
-
-            animate y, opacity, transform-scale-x, transform-scale-y {
-                duration: Theme.animation-speed;
-                easing: Theme.easing;
-            }
-
-            Timer {
-                interval: 16ms;
-                running: true;
-                triggered => {
-                    panel.shown = true;
-                    self.running = false;
-                }
-            }
-
-            lay := VerticalLayout {
-                padding: 6px;
-                @children
-            }
-        }
-    }
-}
 
 
 export component Sidebar inherits Rectangle {
@@ -307,11 +257,100 @@ export component Sidebar inherits Rectangle {
 
             Rectangle { }
 
+            Rectangle {
+                property <bool> expanded;
+                height: 36px;
+                background: jobs-ta.has-hover ? Theme.colors.secondary-col : transparent;
+                backdrop-blur: 10px;
+                border-radius: 12px;
+                corner-shape: CornerShape.squircle;
+                border-width: 1px;
+                border-color: Theme.colors.fourth-col;
+                transform-scale: jobs-ta.pressed ? 0.9875 : 1.0;
+
+                HorizontalLayout {
+                    cross-axis-alignment: center;
+                    alignment: stretch;
+                    padding-left: 8px;
+                    padding-right: 8px;
+
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 4px;
+
+                        Text {
+                            font-size: 11px;
+                            font-weight: 500;
+                            text: "Copying";
+                            color: Theme.colors.secondary-font;
+			    // all job names:
+			    // copying, moving, deleting, compressing
+			    // transfers: (cloud (not yet done), direct transfers, -> transferring )
+                        }
+
+                        Slider {
+                            height: 4px;
+                            interactive: false;
+                            value: 0.3;
+                        }
+                    }
+                }
+
+                lol := MenuPopup {
+                    show-on-left: false;
+                    menu-width: 320px;
+
+                    ScrollView {
+                        height: 320px;
+                        VerticalLayout {
+                            spacing: 4px;
+
+                            JobItem {
+                                job-name: "Copying";
+                                job-progress: "30/100";
+                                job-progress-float: 0.3;
+                            }
+
+                            JobItem {
+                                job-name: "Moving";
+                                job-progress: "30/100";
+                                job-progress-float: 0.3;
+                            }
+
+                            JobItem {
+                                job-name: "Deleting";
+                                job-progress: "30/100";
+                                job-progress-float: 0.3;
+                            }
+
+                            JobItem {
+                                job-name: "Transferring";
+                                job-progress: "30/100";
+                                job-progress-float: 0.3;
+                            }
+
+                            JobItem {
+                                job-name: "Copying";
+                                job-progress: "30/100";
+                                job-progress-float: 0.3;
+                            }
+                        }
+                    }
+                }
+
+                jobs-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { expanded = !expanded; lol.show(); }
+                }
+            }
+
             HorizontalLayout {
+                padding-top: 8px;
                 spacing: 4px;
                 IconButton {
                     icon: Icons.settings;
                     icon-size: 16px;
+                    bg-blur: 0px;
 
                     clicked => {
                         SettingsBridge.open = true;
@@ -320,47 +359,48 @@ export component Sidebar inherits Rectangle {
 
                 Rectangle { }
 
-                menu-btn := IconButton {
-                    icon: Icons.menu;
+                IconButton {
+                    icon: Icons.pictures;
                     icon-size: 16px;
+                    bg-blur: 0px;
 
                     clicked => {
-                        menu-popup.show();
-                    }
-
-                    menu-popup := MenuPopup {
-                        width: parent.width;
-                        height: parent.height;
-                        menu-width: 208px;
-
-                        MenuRow {
-                            text: @tr("Nectan Cloud");
-                            icon: Icons.cloud;
-                            clicked => {
-                                CommandBridge.open = true;
-                                menu-popup.close();
-                            }
-                        }
-
-                        MenuRow {
-                            text: @tr("Nectan Server");
-                            icon: Icons.server;
-                            clicked => {
-                                SettingsBridge.open = true;
-                                menu-popup.close();
-                            }
-                        }
-
-                        MenuRow {
-                            text: @tr("Gallery");
-                            icon: Icons.pictures;
-                            clicked => {
-                                CommandBridge.open = true;
-                                menu-popup.close();
-                            }
-                        }
+                        SettingsBridge.open-gallery();
                     }
                 }
+
+                // menu-btn := IconButton {
+                //     icon: Icons.menu;
+                //     icon-size: 16px;
+                //
+                //     clicked => {
+                //         menu-popup.show();
+                //     }
+                //
+                //     menu-popup := MenuPopup {
+                //         width: parent.width;
+                //         height: parent.height;
+                //         menu-width: 208px;
+                //
+                //         MenuRow {
+                //             text: @tr("Nectan Cloud");
+                //             icon: Icons.cloud;
+                //             clicked => {
+                //                 CommandBridge.open = true;
+                //                 menu-popup.close();
+                //             }
+                //         }
+                //
+                //         MenuRow {
+                //             text: @tr("Nectan Server");
+                //             icon: Icons.server;
+                //             clicked => {
+                //                 SettingsBridge.open = true;
+                //                 menu-popup.close();
+                //             }
+                //         }
+                //     }
+                // }
             }
 
             Rectangle {

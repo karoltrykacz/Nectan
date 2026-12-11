@@ -30,6 +30,7 @@ import {
     WindowBridge,
 } from "../../shared/window.slint";
 import { Topbar } from "../../shared/topbar.slint";
+import { GalleryApp, GalleryBridge, GalleryImage } from "gallery.slint";
 
 import {
     Sidebar,
@@ -37,9 +38,11 @@ import {
 import {
     Explorer,
     RecursiveSearch,
+    FilePicker,
 } from "explorer/explorer.slint";
 import {
     ExplorerBridge,
+    ExplorerPaneState,
     DirEntry,
     SimpleDirEntry,
 } from "explorer/bridge.slint";
@@ -51,12 +54,19 @@ import { EssentialsBridge, EssentialTileData } from "essentials.slint";
 import { Drives, DrivesBridge } from "drives.slint";
 import { Notification, NotificationsBridge } from "notifications.slint";
 import { ServerBridge, Server } from "server.slint";
-import { FilterBridge, FilterColumnData, FilterOption } from "filter.slint";
+import {
+    FilterBridge,
+    FilterColumnData,
+    FilterOption,
+    FilterState,
+} from "filter.slint";
 
 import { Print } from "print.slint";
 import { MusicPlayer } from "music.slint";
 import { VideoPlayer } from "video.slint";
 import { ImageViewer } from "image.slint";
+import { ShareModalBridge, ShareModal } from "share_modal.slint";
+import { MaterializingBridge, MaterializingModal } from "materializing.slint";
 
 export {
     Keys,
@@ -65,21 +75,26 @@ export {
     Icons,
     Print,
     DirEntry,
+    GalleryApp,
     ImageViewer,
     VideoPlayer,
     MusicPlayer,
     OpenWithApp,
     HoverBridge,
-    FilterBridge,
     CommandItem,
-    CommandBridge,
+    FilterBridge,
+    FilterState,
+    GalleryImage,
     FilterOption,
     HasherBridge,
     DrivesBridge,
     WindowBridge,
+    GalleryBridge,
+    CommandBridge,
     SettingsBridge,
     SimpleDirEntry,
     ExplorerBridge,
+    ExplorerPaneState,
     OpenWithBridge,
     CommandItemKind,
     PropertiesBridge,
@@ -185,7 +200,7 @@ component MainFocusScope inherits FocusScope {
 component MainContentArea inherits HorizontalLayout {
     spacing: 8px;
     padding: 8px;
-    padding-left: !WindowBridge.sidebar-visible ? 8px : WindowBridge.sidebar-width;
+    padding-left: 0;
     padding-top: Theme.config.native-topbar ? 8px :
         Theme.config.topbar-always-on ? 24px :
         WindowBridge.topbar-hover ? 24px : 8px;
@@ -227,14 +242,16 @@ component MainContentArea inherits HorizontalLayout {
 export component App inherits Window {
 
     title: "Nectan";
-    preferred-width: WindowBridge.window-width;
-    preferred-height: WindowBridge.window-height;
 
     changed width => {
-        WindowBridge.window-width = root.width;
+        if root.width > 0px {
+            WindowBridge.window-width = root.width;
+        }
     }
     changed height => {
-        WindowBridge.window-height = root.height;
+        if root.height > 0px {
+            WindowBridge.window-height = root.height;
+        }
     }
 
     min-width: 400px;
@@ -269,50 +286,86 @@ export component App inherits Window {
 
             Sidebar { }
 
-            MainContentArea {
+            VerticalLayout {
+                padding-left: !WindowBridge.sidebar-visible ? 8px : WindowBridge.sidebar-width;
 
-                Explorer { }
+                MainContentArea {
+
+                    Explorer {
+                        state <=> ExplorerBridge.left;
+                        border-color: ExplorerBridge.split && ExplorerBridge.focused-split == 0 ? Theme.colors.fourth-font : transparent;
+                    }
+
+                    if ExplorerBridge.split: Explorer {
+                        split-index: 1;
+                        state <=> ExplorerBridge.right;
+                        border-color: ExplorerBridge.focused-split == 1 ? Theme.colors.fourth-font : transparent;
+                    }
+                }
+            }
+
+            if ExplorerBridge.file-picker: FilePicker { }
+        }
+    }
+
+    if Theme.theme-selector: ThemeSelector { }
+
+    property <bool> any-modal-open: SettingsBridge.open
+        || WindowBridge.nectan-modal-open
+        || CommandBridge.open
+        || WindowBridge.welcome-open
+        || Error.open
+        || Theme.theme-selector;
+
+    changed any-modal-open => {
+        if !any-modal-open {
+            main-fs.focus();
+        }
+        WindowBridge.any-modal-open = any-modal-open;
+    }
+
+    Rectangle {
+        z: 1;
+
+        if SettingsBridge.open: Settings { }
+
+        if WindowBridge.nectan-modal-open: NectanModal { }
+
+        if ExplorerBridge.left.searching-recursive: RecursiveSearch {
+            split-index: 0;
+            state <=> ExplorerBridge.left;
+        }
+
+        if ExplorerBridge.right.searching-recursive: RecursiveSearch {
+            split-index: 1;
+            state <=> ExplorerBridge.right;
+        }
+
+        if Error.open: ErrorModal { }
+
+        if HasherBridge.open: Hasher { }
+
+        if OpenWithBridge.open: OpenWithModal { }
+
+        if SetTerminalCommandBridge.open: SetTerminalCommand { }
+
+        if PropertiesBridge.open: Properties { }
+
+        if CommandBridge.open: Command { }
+
+        if ShareModalBridge.open: ShareModal { }
+
+        Timer {
+            running: !MaterializingBridge.open;
+            interval: 10000ms;
+            triggered => {
+                MaterializingBridge.open = true;
+                debug("Opened materializing bridge");
             }
         }
 
-        if Theme.theme-selector: ThemeSelector { }
+        if MaterializingBridge.open: MaterializingModal { }
 
-        property <bool> any-modal-open: SettingsBridge.open
-            || WindowBridge.nectan-modal-open
-            || CommandBridge.open
-            || WindowBridge.welcome-open
-            || Error.open
-            || Theme.theme-selector;
-
-        changed any-modal-open => {
-            if !any-modal-open {
-                main-fs.focus();
-            }
-            WindowBridge.any-modal-open = any-modal-open;
-        }
-
-        Rectangle {
-            z: 1;
-
-            if SettingsBridge.open: Settings { }
-
-            if WindowBridge.nectan-modal-open: NectanModal { }
-
-            if ExplorerBridge.searching-recursive: RecursiveSearch { }
-
-            if Error.open: ErrorModal { }
-
-            if HasherBridge.open: Hasher { }
-
-            if OpenWithBridge.open: OpenWithModal { }
-
-            if SetTerminalCommandBridge.open: SetTerminalCommand { }
-
-            if PropertiesBridge.open: Properties { }
-
-            if CommandBridge.open: Command { }
-
-            Notification { }
-        }
+        Notification { }
     }
 }

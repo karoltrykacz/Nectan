@@ -4,83 +4,164 @@ import {
     SvgIcon,
     NectanAppFrame,
     Spinner,
-    SearchBar,
-    MenuRow,
+       MenuRow,
     SettingsPage,
     GeneralModal,
     SettingsTab,
     SettingsRow,
+    PlainLineEdit,
+    MenuPopup,
 } from "../../shared/elements.slint";
 import { Theme, ThemeAnimator } from "../../shared/theme.slint";
 import { Icons } from "../../shared/icons.slint";
 import { ListView, HorizontalBox } from "std-widgets.slint";
 import { WindowBridge } from "../../shared/window.slint";
-import { MenuPopup } from "sidebar.slint";
 
-export struct GalleryImage { img: image, name: string }
+export struct GalleryImage { img: image, kind: string, detail: string, name: string, path: string, fav: bool, selected: bool }
+export struct GalleryRow { items: [GalleryImage], label: string, is-header: bool }
+export struct GalleryAlbum { id: string, name: string, count: int, cover: image }
+export struct GalleryFolder { path: string, name: string, count: int, cover: image }
 
 export global GalleryBridge {
     in-out property <bool> settings-open;
-
-    in-out property <[GalleryImage]> images;
+    in-out property <[GalleryRow]> images;
+    in-out property <[GalleryAlbum]> albums;
+    in-out property <[GalleryFolder]> folders;
+    in-out property <[GalleryFolder]> directories;
 
     in-out property <bool> loading;
+    in-out property <string> sort-mode: "newest";
+    in-out property <string> group-mode: "month";
+    in-out property <string> search-query;
+    in-out property <string> drop-status;
+    in-out property <bool> details-open;
+    in-out property <image> details-image;
+    in-out property <string> details-name;
+    in-out property <string> details-path;
+    in-out property <string> details-kind;
+    in-out property <string> details-size;
+    in-out property <string> details-dimensions;
+    in-out property <string> details-date;
+    in-out property <string> details-camera;
+    in-out property <bool> selection-mode;
+    in-out property <int> selection-count;
+    in-out property <bool> album-picker-open;
+    in-out property <bool> rename-album-open;
+    in-out property <string> rename-album-name;
+
+   
+    // "library" | "album" | "folder"
+    in-out property <string> current-view: "library";
+    in-out property <string> view-title: "Library";
+    in-out property <int> view-count: 0;
+    in-out property <string> active-album;
+    in-out property <int> grid-cols: 6;
 
     in-out property <bool> sidebar-visible: true;
     in-out property <bool> sidebar-hover;
     in-out property <length> sidebar-width: 200px;
 
     in-out property <bool> topbar-hover;
+    in-out property <bool> maximized;
     in-out property <bool> fullscreen;
 
     in-out property <length> window-height: 720px;
     in-out property <length> window-width: 1080px;
+
+    in-out property <bool> new-album-open;
+
+    in-out property <bool> scanning;
+    in-out property <int> scan-count;
+
+    callback create-album(string);
+    callback delete-album(string);
+    callback add-photos(string);
+    callback open-album(string);
+    callback open-folder(string);
+    callback open-image(string);
+    callback go-library();
+    callback relayout(int);
+    callback rescan();
+    callback open-favourites();
+    callback open-recent();
+    callback open-category(string);
+    callback toggle-favourite(string);
+    callback search(string);
+    callback set-sort(string);
+    callback zoom(int);
+    callback reveal(string);
+    callback toggle-selection-mode();
+    callback toggle-selection(string);
+    callback select-all();
+    callback clear-selection();
+    callback add-selected-to-album(string);
+    callback remove-selected-from-album(string);
+    callback rename-album(string, string);
+    callback add-directory();
+    callback remove-directory(string);
+       callback save-window-size();
+    callback set-group(string);
+    callback clear-filters();
+    pure callback make-drag(string) -> data-transfer;
+    pure callback can-drop(data-transfer) -> DragAction;
+    callback drop-on-album(data-transfer, string);
+    callback drop-on-favourites(data-transfer);
+    callback drop-on-library(data-transfer);
+    callback inspect(string);
+    callback favourite-selected(bool);
+    callback copy-selected-paths();
 }
 
 
 component General inherits SettingsPage {
 
     title: @tr("General");
+    subtitle: @tr("Library and playback tools.");
 
-    Rectangle {
-        height: 1px;
-        background: Theme.colors.fourth-col.with-alpha(0.5);
+    SettingsRow {
+        title: @tr("Refresh library");
+        subtitle: @tr("Scan the configured directories for new and removed photos.");
+
+        PrimaryButton {
+            text: @tr("Rescan");
+            image: Icons.refresh;
+            clicked => { GalleryBridge.rescan(); }
+        }
     }
-}
+
+   }
 
 component Directories inherits SettingsPage {
 
     title: @tr("Directories");
-    subtitle: @tr("Add directories to scan for photos.");
-    row-count: 6;
+    subtitle: @tr("Choose exactly which directories are scanned for photos.");
+    row-count: GalleryBridge.directories.length;
 
     SettingsRow {
-        z: 1;
-        idx: 1;
-        title: @tr("Language");
-        subtitle: @tr("Change language.");
+        title: @tr("Photo directories");
+        subtitle: @tr("Changes trigger a library rescan.");
+
+        PrimaryButton {
+            text: @tr("Add directory");
+            image: Icons.plus;
+            clicked => { GalleryBridge.add-directory(); }
+        }
     }
 
-    Rectangle {
-        height: 1px;
-        background: Theme.colors.fourth-col.with-alpha(0.5);
-    }
-}
-
-component AIProcessing inherits SettingsPage {
-
-    title: @tr("AI processing");
-
-    SettingsRow {
-        z: 1;
-        idx: 1;
-        title: @tr("Connect server");
-        subtitle: @tr("Change language.");
+    if GalleryBridge.directories.length == 0: Text {
+        text: @tr("No directories configured. Add one to rebuild your library.");
+        color: Theme.colors.third-font;
     }
 
-    Rectangle {
-        height: 1px;
-        background: Theme.colors.fourth-col.with-alpha(0.5);
+    for directory in GalleryBridge.directories: SettingsRow {
+        title: directory.name;
+        subtitle: directory.path + " · " + directory.count + " photos";
+
+        IconButton {
+            icon: Icons.trash;
+            icon-size: 16px;
+            clicked => { GalleryBridge.remove-directory(directory.path); }
+        }
     }
 }
 
@@ -88,7 +169,7 @@ component AIProcessing inherits SettingsPage {
 export component Settings inherits GeneralModal {
 
     property <int> active-tab;
-    property <int> tab-count: 3;
+    property <int> tab-count: 2;
 
     public function next-tab() {
         active-tab = Math.mod(active-tab + 1, tab-count);
@@ -174,13 +255,6 @@ export component Settings inherits GeneralModal {
                         icon: Icons.directory;
                     }
 
-                    SettingsTab {
-                        tab-idx: 2;
-                        active-tab <=> root.active-tab;
-                        tab-name: @tr("AI processing");
-                        icon-size: 14px;
-                        icon: Icons.cpu;
-                    }
                 }
 
                 Rectangle {
@@ -192,7 +266,6 @@ export component Settings inherits GeneralModal {
 
                 if active-tab == 1: Directories { }
 
-                if active-tab == 2: AIProcessing { }
             }
         }
     }
@@ -215,6 +288,27 @@ component SidebarFolder inherits Rectangle {
 
     in property <string> title;
     in property <image> icon;
+    in property <string> drop-album;
+
+    callback clicked();
+
+    background: drop.has-drag ? Theme.colors.fourth-col : transparent;
+
+    drop := DropArea {
+        can-drop(event) => root.drop-album == "" ? DragAction.none : GalleryBridge.can-drop(event.data);
+        dropped(event) => {
+            if root.drop-album == "favourites" {
+                GalleryBridge.drop-on-favourites(event.data);
+            } else if root.drop-album != "" {
+                GalleryBridge.drop-on-album(event.data, root.drop-album);
+            }
+            return event.proposed-action;
+        }
+    }
+
+    area := TouchArea {
+        clicked => { root.clicked(); }
+    }
 
     HorizontalLayout {
         padding-left: 8px;
@@ -227,9 +321,11 @@ component SidebarFolder inherits Rectangle {
 
             Image {
                 source: icon;
-                colorize: Theme.colors.third-font;
+                colorize: area.has-hover ? Theme.colors.primary-font : Theme.colors.third-font;
                 width: 16px;
                 height: 16px;
+
+                animate colorize { duration: Theme.animation-speed; }
             }
         }
 
@@ -237,7 +333,9 @@ component SidebarFolder inherits Rectangle {
             text: title;
             font-size: 0.9rem;
             font-weight: 500;
-            color: Theme.colors.third-font;
+            color: area.has-hover ? Theme.colors.primary-font : Theme.colors.third-font;
+
+            animate color { duration: Theme.animation-speed; }
         }
 
         Rectangle { }
@@ -276,50 +374,70 @@ component Sidebar inherits Rectangle {
             padding-top: 8px;
             padding: 8px;
 
-            SearchBar { }
+            SidebarFolder {
+                title: @tr("All items");
+                icon: Icons.archive;
 
-            Rectangle {
-                height: 8px;
+                clicked => { GalleryBridge.go-library(); }
             }
 
             SidebarFolder {
                 title: @tr("Favourites");
                 icon: Icons.heart;
-            }
+                drop-album: "favourites";
 
-            SidebarFolder {
-                title: @tr("Library");
-                icon: Icons.archive;
+                clicked => { GalleryBridge.open-favourites(); }
             }
 
             SidebarFolder {
                 title: @tr("Recent");
                 icon: Icons.recent;
+
+                clicked => { GalleryBridge.open-recent(); }
+            }
+
+            SidebarFolder {
+                title: @tr("Photos");
+                icon: Icons.pictures;
+                clicked => { GalleryBridge.open-category("photos"); }
+            }
+
+            SidebarFolder {
+                title: @tr("Images");
+                icon: Icons.crop;
+                clicked => { GalleryBridge.open-category("images"); }
             }
 
             SidebarFolder {
                 title: @tr("Videos");
                 icon: Icons.videos;
+                clicked => { GalleryBridge.open-category("videos"); }
             }
 
             SidebarFolder {
-                title: @tr("Map");
+                title: @tr("Documents");
+                icon: Icons.documents;
+                clicked => { GalleryBridge.open-category("documents"); }
+            }
+
+            SidebarFolder {
+                title: @tr("Git repositories");
+                icon: Icons.github;
+                clicked => { GalleryBridge.open-category("repositories"); }
+            }
+
+            if GalleryBridge.albums.length > 0: Text {
+                text: @tr("Collections");
+                color: Theme.colors.third-font;
+                font-size: 0.75rem;
+                font-weight: 600;
+            }
+
+            for album in GalleryBridge.albums: SidebarFolder {
+                title: album.name + "  ·  " + album.count;
                 icon: Icons.archive;
-            }
-
-            SidebarFolder {
-                title: @tr("People & Pets");
-                icon: Icons.face;
-            }
-
-            SidebarFolder {
-                title: @tr("Trash");
-                icon: Icons.trash;
-            }
-
-            SidebarFolder {
-                title: @tr("Music");
-                icon: Icons.heart;
+                drop-album: album.id;
+                clicked => { GalleryBridge.open-album(album.id); }
             }
 
             Rectangle { }
@@ -341,41 +459,10 @@ component Sidebar inherits Rectangle {
                     icon: Icons.refresh;
                     icon-size: 16px;
 
-                    clicked => {}
+                    clicked => {
+                        GalleryBridge.rescan();
+                    }
                 }
-
-                //     menu-btn := IconButton {
-            //         icon: Icons.menu;
-            //         icon-size: 16px;
-            //
-            //         clicked => {
-            //             menu-popup.show();
-            //         }
-            //
-            //         menu-popup := MenuPopup {
-            //             width: parent.width;
-            //             height: parent.height;
-            //             menu-width: 208px;
-            //
-            //             MenuRow {
-            //                 text: @tr("Nectan Cloud");
-            //                 icon: Icons.cloud;
-            //                 clicked => {
-            //                     CommandBridge.open = true;
-            //                     menu-popup.close();
-            //                 }
-            //             }
-            //
-            //             MenuRow {
-            //                 text: @tr("Nectan Server");
-            //                 icon: Icons.server;
-            //                 clicked => {
-            //                     // SettingsBridge.open = true;
-            //                     menu-popup.close();
-            //                 }
-            //             }
-            //         }
-            //     }
             }
         }
     }
@@ -403,22 +490,7 @@ component MainContentArea inherits HorizontalLayout {
     @children
 }
 
-    component DummyRow inherits HorizontalLayout {
-    alignment: start;
-    spacing: 12px;
-    cross-axis-alignment: center;
-    in property <int> amount: 4;
-
-    for i in amount: Rectangle {
-        background: Theme.colors.third-col;
-        height: 128px;
-        width: 128px;
-        border-radius: 20px;
-        corner-shape: CornerShape.squircle;
-    }
-}
-
-    component SectionTitle inherits HorizontalLayout {
+component SectionTitle inherits HorizontalLayout {
     alignment: start;
     cross-axis-alignment: center;
 
@@ -443,16 +515,726 @@ component MainContentArea inherits HorizontalLayout {
     }
 }
 
-    export component GalleryApp inherits Window {
+component Thumbnail inherits Rectangle {
+    in property <GalleryImage> item;
+
+    border-radius: 10px;
+    corner-shape: CornerShape.squircle;
+    clip: true;
+    background: Theme.colors.third-col;
+
+    Image {
+        source: root.item.img;
+        image-fit: cover;
+        width: 100%;
+        height: 100%;
+    }
+
+    if root.item.img.width == 0: VerticalLayout {
+        x: 0;
+        y: (parent.height - self.preferred-height) / 2 - 8px;
+        width: 100%;
+        spacing: 6px;
+        alignment: center;
+
+        Image {
+            source: root.item.kind == "repository" ? Icons.github : root.item.kind == "video" ? Icons.videos : root.item.kind == "document" ? Icons.documents : Icons.pictures;
+            colorize: Theme.colors.third-font;
+            width: 34px;
+            height: 34px;
+            x: (parent.width - self.width) / 2;
+        }
+
+        Text {
+            text: root.item.kind;
+            color: Theme.colors.third-font;
+            font-size: 0.7rem;
+            horizontal-alignment: center;
+        }
+    }
+
+    if (area.has-hover || (root.item.kind != "photo" && root.item.kind != "image")) && !GalleryBridge.selection-mode: Rectangle {
+        width: 100%;
+        height: 38px;
+        y: parent.height - self.height;
+        background: #000000a0;
+    }
+
+    if (area.has-hover || (root.item.kind != "photo" && root.item.kind != "image")) && !GalleryBridge.selection-mode: Text {
+        x: 8px;
+        y: parent.height - 32px;
+        width: parent.width - 46px;
+        text: root.item.name;
+        color: white;
+        font-size: 0.75rem;
+        overflow: elide;
+    }
+
+    if (area.has-hover || (root.item.kind != "photo" && root.item.kind != "image")) && !GalleryBridge.selection-mode: Text {
+        x: 8px;
+        y: parent.height - 17px;
+        width: parent.width - 16px;
+        text: root.item.detail;
+        color: #ffffffb3;
+        font-size: 0.62rem;
+        overflow: elide;
+    }
+
+    drag := DragArea {
+        data: GalleryBridge.make-drag(root.item.path);
+        allow-copy: true;
+        drag-image: root.item.img;
+
+        area := TouchArea {
+            clicked => {
+                if GalleryBridge.selection-mode {
+                    GalleryBridge.toggle-selection(root.item.path);
+                } else {
+                    GalleryBridge.open-image(root.item.path);
+                }
+            }
+        }
+    }
+
+    if GalleryBridge.selection-mode || root.item.selected || area.has-hover: Rectangle {
+        x: 6px;
+        y: 6px;
+        width: 22px;
+        height: 22px;
+        border-radius: 6px;
+        background: root.item.selected ? Theme.colors.primary-font : #00000088;
+        border-width: 1px;
+        border-color: #ffffffcc;
+
+        Text {
+            text: root.item.selected ? "✓" : "";
+            color: root.item.selected ? Theme.colors.primary-col : white;
+            font-size: 15px;
+            font-weight: 700;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+        }
+
+        TouchArea {
+            clicked => { GalleryBridge.toggle-selection(root.item.path); }
+        }
+    }
+
+    IconButton {
+        x: root.width - self.width - 4px;
+        y: 4px;
+        icon: Icons.heart;
+        icon-size: 15px;
+        colorize: root.item.fav ? #ff5a76 : #ffffffcc;
+        visible: !GalleryBridge.selection-mode && (area.has-hover || root.item.fav);
+
+        clicked => {
+            GalleryBridge.toggle-favourite(root.item.path);
+        }
+    }
+
+    IconButton {
+        x: 4px;
+        y: root.height - self.height - 5px;
+        icon: Icons.info;
+        icon-size: 15px;
+        colorize: #ffffffcc;
+        visible: area.has-hover && !GalleryBridge.selection-mode;
+
+        clicked => { GalleryBridge.inspect(root.item.path); }
+    }
+
+    IconButton {
+        x: root.width - self.width - 4px;
+        y: root.height - self.height - 5px;
+        icon: Icons.directory;
+        icon-size: 15px;
+        colorize: #ffffffcc;
+        visible: area.has-hover && !GalleryBridge.selection-mode;
+
+        clicked => { GalleryBridge.reveal(root.item.path); }
+    }
+
+    Rectangle {
+        border-radius: 10px;
+        border-width: root.item.selected ? 3px : area.has-hover ? 2px : 0px;
+        border-color: root.item.selected ? Theme.colors.primary-font : #ffffff80;
+
+        animate border-width {
+            duration: Theme.animation-speed;
+            easing: Theme.easing;
+        }
+    }
+}
+
+component GridRow inherits Rectangle {
+    in property <GalleryRow> row-data;
+
+    height: root.row-data.is-header ? 48px : (root.width - (GalleryBridge.grid-cols - 1) * 4px) / GalleryBridge.grid-cols + 4px;
+
+    if root.row-data.is-header: Text {
+        x: 2px;
+        y: (parent.height - self.height) / 2 + 4px;
+        text: root.row-data.label;
+        font-size: 1.2rem;
+        font-weight: 600;
+        color: Theme.colors.primary-font;
+    }
+
+    if !root.row-data.is-header: HorizontalLayout {
+        width: 100%;
+        height: 100%;
+        spacing: 4px;
+        padding-bottom: 4px;
+
+        for item in root.row-data.items: Thumbnail {
+            item: item;
+            width: (parent.width - (GalleryBridge.grid-cols - 1) * 4px) / GalleryBridge.grid-cols;
+            height: self.width;
+        }
+    }
+}
+
+component PhotoGrid inherits ListView {
+    for row in GalleryBridge.images: GridRow {
+        row-data: row;
+    }
+}
+
+component FolderCard inherits Rectangle {
+    in property <GalleryFolder> folder;
+
+    width: 176px;
+    height: 128px;
+    border-radius: 12px;
+    corner-shape: CornerShape.squircle;
+    clip: true;
+    background: Theme.colors.third-col;
+
+    Image {
+        source: root.folder.cover;
+        image-fit: cover;
+        width: 100%;
+        height: 100%;
+    }
+
+    if root.folder.cover.width == 0: Image {
+        source: Icons.directory;
+        colorize: Theme.colors.third-font;
+        width: 34px;
+        height: 34px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2 - 12px;
+    }
+
+    Rectangle {
+        width: 100%;
+        height: 42px;
+        y: root.height - self.height;
+        background: #000000b3;
+    }
+
+    Text {
+        x: 10px;
+        y: root.height - 40px;
+        width: root.width - 20px;
+        text: root.folder.name;
+        font-size: 0.85rem;
+        font-weight: 600;
+        color: #ffffff;
+        overflow: elide;
+    }
+
+    Text {
+        x: 10px;
+        y: root.height - 20px;
+        width: root.width - 20px;
+        text: "\{root.folder.count} items";
+        font-size: 0.75rem;
+        color: #ffffffb3;
+        overflow: elide;
+    }
+
+    area := TouchArea {
+        clicked => {
+            GalleryBridge.open-folder(root.folder.path);
+        }
+    }
+
+    Rectangle {
+        border-radius: 12px;
+        border-width: area.has-hover ? 2px : 0px;
+        border-color: #ffffff80;
+
+        animate border-width {
+            duration: Theme.animation-speed;
+            easing: Theme.easing;
+        }
+    }
+}
+
+component AlbumCard inherits Rectangle {
+    in property <GalleryAlbum> album;
+
+    width: 176px;
+    height: 128px;
+    border-radius: 12px;
+    corner-shape: CornerShape.squircle;
+    clip: true;
+    background: Theme.colors.third-col;
+
+    Image {
+        source: root.album.cover;
+        image-fit: cover;
+        width: 100%;
+        height: 100%;
+    }
+
+    if root.album.cover.width == 0: Image {
+        source: Icons.archive;
+        colorize: Theme.colors.third-font;
+        width: 34px;
+        height: 34px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2 - 12px;
+    }
+
+    Rectangle {
+        width: 100%;
+        height: 42px;
+        y: root.height - self.height;
+        background: #000000b3;
+    }
+
+    Text {
+        x: 10px;
+        y: root.height - 40px;
+        width: root.width - 20px;
+        text: root.album.name;
+        font-size: 0.85rem;
+        font-weight: 600;
+        color: #ffffff;
+        overflow: elide;
+    }
+
+    Text {
+        x: 10px;
+        y: root.height - 20px;
+        width: root.width - 20px;
+        text: "\{root.album.count} items";
+        font-size: 0.75rem;
+        color: #ffffffb3;
+        overflow: elide;
+    }
+
+    album-drop := DropArea {
+        can-drop(event) => GalleryBridge.can-drop(event.data);
+        dropped(event) => {
+            GalleryBridge.drop-on-album(event.data, root.album.id);
+            return event.proposed-action;
+        }
+    }
+
+    area := TouchArea {
+        clicked => {
+            GalleryBridge.open-album(root.album.id);
+        }
+    }
+
+    Rectangle {
+        border-radius: 12px;
+        border-width: area.has-hover || album-drop.has-drag ? 2px : 0px;
+        border-color: album-drop.has-drag ? Theme.colors.primary-font : #ffffff80;
+
+        animate border-width {
+            duration: Theme.animation-speed;
+            easing: Theme.easing;
+        }
+    }
+}
+
+component FolderStrip inherits Flickable {
+    height: 128px;
+
+    content-width: strip.preferred-width;
+
+    strip := HorizontalLayout {
+        spacing: 8px;
+
+        for folder in GalleryBridge.folders: FolderCard {
+            folder: folder;
+        }
+    }
+}
+
+component AlbumStrip inherits Flickable {
+    height: 128px;
+
+    content-width: strip.preferred-width;
+
+    strip := HorizontalLayout {
+        spacing: 8px;
+
+        for album in GalleryBridge.albums: AlbumCard {
+            album: album;
+        }
+    }
+}
+
+component NewAlbumModal inherits GeneralModal {
+
+    property <string> album-name;
+
+    on-close => { GalleryBridge.new-album-open = false; }
+    on-enter => { submit(); }
+
+    function submit() {
+        if root.album-name != "" {
+            GalleryBridge.create-album(root.album-name);
+            GalleryBridge.new-album-open = false;
+        }
+    }
+
+    forward-focus: fs;
+
+    fs := FocusScope {
+        init => { self.focus(); }
+
+        Rectangle {
+            width: 400px;
+            height: 190px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+
+            background: Theme.colors.primary-col.with-alpha(Theme.config.transparency);
+            backdrop-blur: Theme.blur;
+            border-radius: 16px;
+            corner-shape: CornerShape.squircle;
+            border-width: 1px;
+            border-color: Theme.colors.fourth-col.with-alpha(0.5);
+
+            drop-shadow-color: #00000099;
+            drop-shadow-blur: 50px;
+
+            TouchArea { }
+
+            VerticalLayout {
+                padding: 20px;
+                spacing: 14px;
+
+                Text {
+                    text: @tr("New album");
+                    font-size: 1.15rem;
+                    font-weight: 600;
+                    color: Theme.colors.primary-font;
+                }
+
+                Rectangle {
+                    height: 38px;
+                    border-radius: 8px;
+                    corner-shape: CornerShape.squircle;
+                    background: Theme.colors.secondary-col;
+                    border-width: 1px;
+                    border-color: Theme.colors.hover-col;
+
+                    PlainLineEdit {
+                        width: 100%;
+                        height: 100%;
+                        input-text <=> root.album-name;
+                        placeholder-text: @tr("Album name");
+                        accepted => { root.submit(); }
+                    }
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+
+                    PrimaryButton {
+                        text: @tr("Cancel");
+                        alt: true;
+
+                        clicked => {
+                            GalleryBridge.new-album-open = false;
+                        }
+                    }
+
+                    PrimaryButton {
+                        text: @tr("Create");
+                        button-enabled: root.album-name != "";
+
+                        clicked => {
+                            root.submit();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component AlbumPickerModal inherits GeneralModal {
+    on-close => { GalleryBridge.album-picker-open = false; }
+
+    Rectangle {
+        width: 420px;
+        height: min(440px, parent.height - 100px);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        background: Theme.colors.primary-col;
+        border-radius: 16px;
+        corner-shape: CornerShape.squircle;
+        border-width: 1px;
+        border-color: Theme.colors.fourth-col;
+
+        TouchArea { }
+
+        VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+
+            Text {
+                text: @tr("Add selected photos to album");
+                color: Theme.colors.primary-font;
+                font-size: 1.1rem;
+                font-weight: 600;
+            }
+
+            if GalleryBridge.albums.length == 0: Text {
+                text: @tr("Create an album first.");
+                color: Theme.colors.third-font;
+            }
+
+            ListView {
+                vertical-stretch: 1;
+
+                for album in GalleryBridge.albums: Rectangle {
+                    height: 42px;
+
+                    PrimaryButton {
+                        width: 100%;
+                        text: album.name + "  ·  " + album.count;
+                        alt: true;
+                        clicked => {
+                            GalleryBridge.add-selected-to-album(album.id);
+                        }
+                    }
+                }
+            }
+
+            PrimaryButton {
+                text: @tr("Cancel");
+                alt: true;
+                clicked => { GalleryBridge.album-picker-open = false; }
+            }
+        }
+    }
+}
+
+component RenameAlbumModal inherits GeneralModal {
+    on-close => { GalleryBridge.rename-album-open = false; }
+    on-enter => { submit(); }
+
+    function submit() {
+        if GalleryBridge.rename-album-name != "" {
+            GalleryBridge.rename-album(GalleryBridge.active-album, GalleryBridge.rename-album-name);
+        }
+    }
+
+    Rectangle {
+        width: 400px;
+        height: 190px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        background: Theme.colors.primary-col;
+        border-radius: 16px;
+        corner-shape: CornerShape.squircle;
+        border-width: 1px;
+        border-color: Theme.colors.fourth-col;
+
+        TouchArea { }
+
+        VerticalLayout {
+            padding: 20px;
+            spacing: 14px;
+
+            Text {
+                text: @tr("Rename album");
+                font-size: 1.15rem;
+                font-weight: 600;
+                color: Theme.colors.primary-font;
+            }
+
+            Rectangle {
+                height: 38px;
+                border-radius: 8px;
+                background: Theme.colors.secondary-col;
+                border-width: 1px;
+                border-color: Theme.colors.hover-col;
+
+                PlainLineEdit {
+                    width: 100%;
+                    height: 100%;
+                    input-text <=> GalleryBridge.rename-album-name;
+                    placeholder-text: @tr("Album name");
+                    accepted => { root.submit(); }
+                }
+            }
+
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+
+                PrimaryButton {
+                    text: @tr("Cancel");
+                    alt: true;
+                    clicked => { GalleryBridge.rename-album-open = false; }
+                }
+
+                PrimaryButton {
+                    text: @tr("Rename");
+                    button-enabled: GalleryBridge.rename-album-name != "";
+                    clicked => { root.submit(); }
+                }
+            }
+        }
+    }
+}
+
+component MetadataRow inherits VerticalLayout {
+    in property <string> title;
+    in property <string> value;
+    spacing: 2px;
+
+    Text {
+        text: title;
+        color: Theme.colors.third-font;
+        font-size: 0.75rem;
+    }
+
+    Text {
+        text: value;
+        color: Theme.colors.primary-font;
+        font-size: 0.9rem;
+        wrap: word-wrap;
+    }
+}
+
+component ItemDetails inherits GeneralModal {
+    on-close => { GalleryBridge.details-open = false; }
+
+    Rectangle {
+        width: min(760px, parent.width - 80px);
+        height: min(540px, parent.height - 80px);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        background: Theme.colors.primary-col;
+        border-radius: 18px;
+        corner-shape: CornerShape.squircle;
+        clip: true;
+
+        TouchArea { }
+
+        HorizontalLayout {
+            padding: 20px;
+            spacing: 20px;
+
+            Rectangle {
+                width: 45%;
+                background: Theme.colors.secondary-col;
+                border-radius: 12px;
+
+                if GalleryBridge.details-image.width > 0: Image {
+                    width: 100%;
+                    height: 100%;
+                    source: GalleryBridge.details-image;
+                    image-fit: contain;
+                }
+
+                if GalleryBridge.details-image.width == 0: Image {
+                    source: GalleryBridge.details-kind == "repository" ? Icons.github : GalleryBridge.details-kind == "video" ? Icons.videos : GalleryBridge.details-kind == "document" ? Icons.documents : Icons.pictures;
+                    colorize: Theme.colors.third-font;
+                    width: 64px;
+                    height: 64px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                }
+            }
+
+            VerticalLayout {
+                spacing: 12px;
+                alignment: start;
+
+                Text {
+                    text: GalleryBridge.details-name;
+                    color: Theme.colors.primary-font;
+                    font-size: 1.3rem;
+                    font-weight: 600;
+                    wrap: word-wrap;
+                }
+
+                MetadataRow {
+                    title: @tr("Type");
+                    value: GalleryBridge.details-kind;
+                }
+
+                MetadataRow {
+                    title: @tr("Captured / modified");
+                    value: GalleryBridge.details-date;
+                }
+
+                MetadataRow {
+                    title: @tr("Dimensions");
+                    value: GalleryBridge.details-dimensions;
+                }
+
+                MetadataRow {
+                    title: @tr("Size");
+                    value: GalleryBridge.details-size;
+                }
+
+                MetadataRow {
+                    title: @tr("Camera");
+                    value: GalleryBridge.details-camera;
+                }
+
+                MetadataRow {
+                    title: @tr("Path");
+                    value: GalleryBridge.details-path;
+                }
+
+                PrimaryButton {
+                    text: @tr("Close");
+                    alt: true;
+                    clicked => { GalleryBridge.details-open = false; }
+                }
+            }
+        }
+    }
+}
+
+export component GalleryApp inherits Window {
     title: "Nectan gallery";
-    preferred-width: GalleryBridge.window-width;
-    preferred-height: GalleryBridge.window-height;
-    min-width: 128px;
-    min-height: 64px;
+    min-width: 400px;
+    min-height: 300px;
+
+    changed width => {
+        if root.width > 0px {
+            GalleryBridge.window-width = root.width;
+            GalleryBridge.save-window-size();
+        }
+    }
+
+    changed height => {
+        if root.height > 0px {
+            GalleryBridge.window-height = root.height;
+            GalleryBridge.save-window-size();
+        }
+    }
     resize-border-width: 6px;
     no-frame: !Theme.config.native-topbar;
     background: transparent;
-    maximized: WindowBridge.maximized;
+    maximized <=> GalleryBridge.maximized;
     default-font-size: Theme.font-size;
     full-screen <=> GalleryBridge.fullscreen;
 
@@ -466,7 +1248,7 @@ component MainContentArea inherits HorizontalLayout {
             Sidebar { }
 
             MainContentArea {
-                Rectangle {
+                content-panel := Rectangle {
                     clip: true;
                     background: Theme.colors.secondary-col.with-alpha(Theme.config.transparency);
                     backdrop-blur: Theme.blur;
@@ -474,65 +1256,339 @@ component MainContentArea inherits HorizontalLayout {
                     corner-shape: CornerShape.squircle;
                     height: 100%;
 
+                    library-drop := DropArea {
+                        can-drop(event) => GalleryBridge.can-drop(event.data);
+                        dropped(event) => {
+                            GalleryBridge.drop-on-library(event.data);
+                            return event.proposed-action;
+                        }
+                    }
+
                     VerticalLayout {
                         padding: 20px;
-                        height: 100%;
                         padding-top: 16px;
-                        alignment: start;
 
-                        SectionTitle {
-                            title: @tr("Recent");
-                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            cross-axis-alignment: center;
 
-                        Rectangle {
-                            height: 8px;
-                        }
+                            if GalleryBridge.current-view != "library": IconButton {
+                                icon: Icons.chevron-left;
+                                icon-size: 16px;
 
-                        DummyRow { }
-
-                        Rectangle {
-                            height: 20px;
-                        }
-
-                        SectionTitle {
-                            title: @tr("Albums");
-                        }
-
-                        Rectangle {
-                            height: 8px;
-                        }
-
-                        DummyRow { }
-
-                        Rectangle {
-                            height: 20px;
-                        }
-
-                        SectionTitle {
-                            title: @tr("People & Pets");
-                        }
-
-                        Rectangle {
-                            height: 8px;
-                        }
-
-                        DummyRow { }
-
-                        Rectangle {
-                            height: 32px;
-                            width: 32px;
-                            background: red;
-                        }
-
-                        VerticalLayout {
-
-                            ListView {
-                                min-height: 1000px;
-                                for img in GalleryBridge.images: Image {
-                                    source: img.img;
-                                    height: 100px;
-                                    width: 100px;
+                                clicked => {
+                                    GalleryBridge.go-library();
                                 }
+                            }
+
+                            Text {
+                                text: GalleryBridge.view-title;
+                                font-size: 1.5rem;
+                                font-weight: 600;
+                                color: Theme.colors.primary-font;
+                            }
+
+                            if GalleryBridge.current-view != "library": Text {
+                                text: "\{GalleryBridge.view-count} items";
+                                font-size: 0.9rem;
+                                color: Theme.colors.third-font;
+                                vertical-alignment: center;
+                            }
+
+                            Rectangle { }
+
+                            if GalleryBridge.current-view == "album": PrimaryButton {
+                                text: @tr("Add photos");
+                                image: Icons.plus;
+                                image-size: 14px;
+
+                                clicked => {
+                                    GalleryBridge.add-photos(GalleryBridge.active-album);
+                                }
+                            }
+
+                            if GalleryBridge.current-view == "library": PrimaryButton {
+                                text: @tr("New album");
+                                image: Icons.plus;
+                                image-size: 14px;
+
+                                clicked => {
+                                    GalleryBridge.new-album-open = true;
+                                }
+                            }
+
+                            if GalleryBridge.current-view == "album": IconButton {
+                                icon: Icons.edit;
+                                icon-size: 16px;
+
+                                clicked => {
+                                    GalleryBridge.rename-album-name = GalleryBridge.view-title;
+                                    GalleryBridge.rename-album-open = true;
+                                }
+                            }
+
+                            if GalleryBridge.current-view == "album": IconButton {
+                                icon: Icons.trash;
+                                icon-size: 16px;
+
+                                clicked => {
+                                    GalleryBridge.delete-album(GalleryBridge.active-album);
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            height: 32px;
+                            spacing: 8px;
+                            cross-axis-alignment: center;
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 32px;
+                                border-radius: 16px;
+                                corner-shape: CornerShape.squircle;
+                                background: Theme.colors.third-col;
+
+                                PlainLineEdit {
+                                    width: 100%;
+                                    height: 100%;
+                                    autofocus: false;
+                                    input-text <=> GalleryBridge.search-query;
+                                    placeholder-text: @tr("Search, type:video ext:pdf size:>10mb fav:true...");
+                                    edited(value) => { GalleryBridge.search(value); }
+                                }
+                            }
+
+                            PrimaryButton {
+                                text: @tr("Newest");
+                                alt: GalleryBridge.sort-mode != "newest";
+                                clicked => { GalleryBridge.set-sort("newest"); }
+                            }
+
+                            PrimaryButton {
+                                text: @tr("Oldest");
+                                alt: GalleryBridge.sort-mode != "oldest";
+                                clicked => { GalleryBridge.set-sort("oldest"); }
+                            }
+
+                            PrimaryButton {
+                                text: @tr("Name");
+                                alt: GalleryBridge.sort-mode != "name";
+                                clicked => { GalleryBridge.set-sort("name"); }
+                            }
+
+                            IconButton {
+                                icon: Icons.zoom-out;
+                                icon-size: 16px;
+                                enabled: GalleryBridge.grid-cols < 12;
+                                clicked => { GalleryBridge.zoom(1); }
+                            }
+
+                            Text {
+                                text: GalleryBridge.grid-cols;
+                                color: Theme.colors.third-font;
+                                vertical-alignment: center;
+                            }
+
+                            IconButton {
+                                icon: Icons.zoom-in;
+                                icon-size: 16px;
+                                enabled: GalleryBridge.grid-cols > 2;
+                                clicked => { GalleryBridge.zoom(-1); }
+                            }
+
+                            PrimaryButton {
+                                text: GalleryBridge.selection-mode ? @tr("Done") : @tr("Select");
+                                alt: !GalleryBridge.selection-mode;
+                                clicked => { GalleryBridge.toggle-selection-mode(); }
+                            }
+   
+                        }
+
+                        HorizontalLayout {
+                            height: 32px;
+                            spacing: 8px;
+                            cross-axis-alignment: center;
+
+                            Text {
+                                text: @tr("Group");
+                                color: Theme.colors.third-font;
+                            }
+
+                            PrimaryButton {
+                                text: @tr("Day");
+                                alt: GalleryBridge.group-mode != "day";
+                                clicked => { GalleryBridge.set-group("day"); }
+                            }
+
+                            PrimaryButton {
+                                text: @tr("Month");
+                                alt: GalleryBridge.group-mode != "month";
+                                clicked => { GalleryBridge.set-group("month"); }
+                            }
+
+                            PrimaryButton {
+                                text: @tr("Year");
+                                alt: GalleryBridge.group-mode != "year";
+                                clicked => { GalleryBridge.set-group("year"); }
+                            }
+
+                            PrimaryButton {
+                                text: @tr("None");
+                                alt: GalleryBridge.group-mode != "none";
+                                clicked => { GalleryBridge.set-group("none"); }
+                            }
+
+                            Rectangle { horizontal-stretch: 1; }
+
+                            PrimaryButton {
+                                text: @tr("Clear filters");
+                                alt: true;
+                                button-enabled: GalleryBridge.search-query != "";
+                                clicked => { GalleryBridge.clear-filters(); }
+                            }
+                        }
+
+                        if GalleryBridge.drop-status != "": Text {
+                            text: GalleryBridge.drop-status;
+                            color: Theme.colors.third-font;
+                            font-size: 0.75rem;
+                        }
+
+                        if GalleryBridge.selection-mode: HorizontalLayout {
+                            height: 38px;
+                            spacing: 8px;
+                            cross-axis-alignment: center;
+
+                            Text {
+                                text: GalleryBridge.selection-count + " selected";
+                                color: Theme.colors.secondary-font;
+                                vertical-alignment: center;
+                            }
+
+                            Rectangle { horizontal-stretch: 1; }
+
+                            PrimaryButton {
+                                text: @tr("Select all");
+                                alt: true;
+                                clicked => { GalleryBridge.select-all(); }
+                            }
+
+                            if GalleryBridge.current-view != "album": PrimaryButton {
+                                text: @tr("Add to album");
+                                button-enabled: GalleryBridge.selection-count > 0 && GalleryBridge.albums.length > 0;
+                                clicked => { GalleryBridge.album-picker-open = true; }
+                            }
+
+                            if GalleryBridge.current-view == "album": PrimaryButton {
+                                text: @tr("Remove from album");
+                                button-enabled: GalleryBridge.selection-count > 0;
+                                clicked => { GalleryBridge.remove-selected-from-album(GalleryBridge.active-album); }
+                            }
+
+                            PrimaryButton {
+                                text: @tr("Favourite");
+                                button-enabled: GalleryBridge.selection-count > 0;
+                                clicked => { GalleryBridge.favourite-selected(true); }
+                            }
+
+                            PrimaryButton {
+                                text: @tr("Copy paths");
+                                alt: true;
+                                button-enabled: GalleryBridge.selection-count > 0;
+                                clicked => { GalleryBridge.copy-selected-paths(); }
+                            }
+
+                            PrimaryButton {
+                                text: @tr("Clear");
+                                alt: true;
+                                button-enabled: GalleryBridge.selection-count > 0;
+                                clicked => { GalleryBridge.clear-selection(); }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 16px;
+                        }
+
+                        if GalleryBridge.scanning: Text {
+                            text: "Scanning… " + GalleryBridge.scan-count + " items";
+                            font-size: 0.85rem;
+                            color: Theme.colors.third-font;
+                        }
+
+                        if GalleryBridge.scanning: Rectangle {
+                            height: 8px;
+                        }
+
+                        if GalleryBridge.loading: Rectangle {
+                            vertical-stretch: 1;
+
+                            Spinner {
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                size: 28px;
+                            }
+                        }
+
+                        if !GalleryBridge.loading && GalleryBridge.current-view == "library" && (GalleryBridge.folders.length > 0 || GalleryBridge.albums.length > 0 || GalleryBridge.images.length > 0): VerticalLayout {
+                            vertical-stretch: 1;
+                            spacing: 4px;
+
+                            if GalleryBridge.folders.length > 0: SectionTitle {
+                                title: @tr("Folders");
+                            }
+
+                            if GalleryBridge.folders.length > 0: Rectangle {
+                                height: 8px;
+                            }
+
+                            if GalleryBridge.folders.length > 0: FolderStrip { }
+
+                            if GalleryBridge.folders.length > 0: Rectangle {
+                                height: 16px;
+                            }
+
+                            if GalleryBridge.albums.length > 0: SectionTitle {
+                                title: @tr("Albums");
+                            }
+
+                            if GalleryBridge.albums.length > 0: Rectangle {
+                                height: 8px;
+                            }
+
+                            if GalleryBridge.albums.length > 0: AlbumStrip { }
+
+                            if GalleryBridge.albums.length > 0: Rectangle {
+                                height: 16px;
+                            }
+
+                            SectionTitle {
+                                title: @tr("Photos");
+                            }
+
+                            Rectangle {
+                                height: 8px;
+                            }
+
+                            PhotoGrid {
+                                vertical-stretch: 1;
+                            }
+                        }
+
+                        if !GalleryBridge.loading && GalleryBridge.current-view != "library" && GalleryBridge.images.length > 0: PhotoGrid {
+                            vertical-stretch: 1;
+                        }
+
+                        if !GalleryBridge.loading && GalleryBridge.images.length == 0: Rectangle {
+                            vertical-stretch: 1;
+
+                            Text {
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                text: GalleryBridge.current-view == "album" ? @tr("This album is empty. Use “Add photos” to fill it.") : GalleryBridge.current-view == "favourites" ? @tr("No favourites yet. Hover a photo and hit the heart.") : GalleryBridge.current-view == "recent" ? @tr("No recent photos") : @tr("No photos match this view");
+                                color: Theme.colors.third-font;
+                                font-size: 1rem;
                             }
                         }
                     }
@@ -541,10 +1597,13 @@ component MainContentArea inherits HorizontalLayout {
 
             if GalleryBridge.settings-open: Settings { }
 
-            // if GalleryBridge.loading: Rectangle {
-            //     background: Theme.colors.primary-col;
-            //     Spinner { }
-            // }
+            if GalleryBridge.new-album-open: NewAlbumModal { }
+
+            if GalleryBridge.album-picker-open: AlbumPickerModal { }
+
+            if GalleryBridge.rename-album-open: RenameAlbumModal { }
+
+            if GalleryBridge.details-open: ItemDetails { }
         }
     }
 }

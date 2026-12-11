@@ -1,8 +1,4 @@
 import { Theme } from "../../../shared/theme.slint";
-import { HasherBridge } from "../../../shared/hasher.slint";
-import {
-    OpenWithBridge,
-} from "../../../shared/open_with.slint";
 import {
     GeneralModal,
     PlainLineEdit,
@@ -15,6 +11,8 @@ import {
     MenuRow,
     MenuSeparator,
     ToggleableIconButton,
+    IconButtonWithDropdown,
+    MenuPopup,
 } from "../../../shared/elements.slint";
 import {
     ListView,
@@ -26,225 +24,29 @@ import {
     WindowBridge,
 } from "../../../shared/window.slint";
 import { Keys } from "../../../shared/keys_shared.slint";
-import { ExplorerBridge, View, EntryType, DirEntry } from "bridge.slint";
+import {
+    ExplorerBridge,
+    ExplorerPaneState,
+    View,
+    EntryType,
+    DirEntry,
+    ExtBadge,
+} from "bridge.slint";
 import { CompressModal } from "compress.slint";
+import { NameConflictModal } from "name_conflict.slint";
 import { Icons } from "../../../shared/icons.slint";
-import { FilterPanel } from "../filter.slint";
-
-component ContextMenu inherits Rectangle {
-    in property <DirEntry> entry;
-    in property <int> entry-idx;
-
-    callback action(string);
-
-    property <length> menu-width: 256px;
-    property <length> menu-height: 420px;
-
-    property <length> pop-x: 0px;
-    property <length> pop-y: 0px;
-
-    public function open(mx: length, my: length, bound-w: length, bound-h: length) {
-        root.pop-x = max(0px, min(mx, bound-w - root.menu-width));
-        root.pop-y = max(0px, min(my, bound-h - root.menu-height));
-        popup.show();
-    }
-
-    popup := PopupWindow {
-        x: root.pop-x;
-        y: root.pop-y;
-        width: root.menu-width;
-        height: root.menu-height;
-        close-policy: close-on-click-outside;
-
-        Rectangle {
-            background: Theme.colors.primary-col.with-alpha(0.5);
-            backdrop-blur: 10px;
-            border-radius: 20px;
-            corner-shape: CornerShape.squircle;
-            border-width: 1px;
-            border-color: Theme.colors.border-col;
-            drop-shadow-color: #00000099;
-            drop-shadow-blur: 20px;
-            clip: true;
-
-            VerticalLayout {
-                padding: 6px;
-
-                MenuRow {
-                    icon: Icons.link;
-                    text: @tr("Open");
-                    clicked => { root.action("open"); popup.close(); }
-                }
-
-                MenuRow {
-                    text: @tr("Open with");
-                    clicked => {
-                        OpenWithBridge.open = true;
-                        popup.close();
-                    }
-                }
-
-                if entry.type == EntryType.symlink: MenuRow {
-                    text: @tr("Open location");
-                    icon: Icons.link;
-                    clicked => { root.action("open"); popup.close(); }
-                }
-
-                MenuSeparator { }
-
-                MenuRow {
-                    text: @tr("Cut");
-                    icon: Icons.cut;
-                    clicked => { root.action("cut"); popup.close(); }
-                }
-
-                MenuRow {
-                    text: @tr("Copy");
-                    icon: Icons.copy;
-                    clicked => { root.action("copy"); popup.close(); }
-                }
-
-                MenuRow {
-                    text: @tr("Rename");
-                    icon: Icons.edit;
-                    clicked => { root.action("rename"); popup.close(); }
-                }
-
-                MenuRow {
-                    text: @tr("Compress");
-                    icon: Icons.cpu;
-                    clicked => { root.action("compress"); popup.close(); }
-                }
-
-                MenuSeparator { }
-
-                MenuRow {
-                    icon: Icons.send;
-                    text: @tr("Send with Nectan");
-                }
-
-                MenuRow {
-                    text: @tr("Email");
-                    icon: Icons.email;
-                    clicked => { root.action("email"); popup.close(); }
-                }
-
-                MenuSeparator { }
-
-                MenuRow {
-                    text: @tr("Move to trash");
-                    icon: Icons.trash;
-                    clicked => { root.action("trash"); popup.close(); }
-                }
-
-                MenuRow {
-                    text: @tr("Delete permanently");
-                    icon: Icons.close;
-                    clicked => { root.action("delete-permanently"); popup.close(); }
-                }
-
-                MenuSeparator { }
-
-                MenuRow {
-                    text: @tr("Properties");
-                    icon: Icons.info;
-                    clicked => { ExplorerBridge.properties(entry-idx); popup.close(); }
-                }
-
-                MenuRow {
-                    text: @tr("Copy path");
-                    icon: Icons.paperclip;
-                    clicked => { root.action("copy-path"); popup.close(); }
-                }
-
-                if entry.type == EntryType.file: MenuRow {
-                    text: @tr("Hash");
-                    icon: Icons.hash;
-                    clicked => {
-                        HasherBridge.open-hasher();
-                        popup.close();
-                    }
-                }
-            }
-        }
-    }
-}
+import { FilterBridge, FilterPanel } from "../filter.slint";
+import { ContextMenu } from "context_menu.slint";
 
 
-component SearchHover inherits Rectangle {
-    in property <bool> btn-hov;
-    callback search();
-    callback deep-search();
-    callback ripgrep();
-
-    property <length> pad: 4px;
-    property <length> item-h: 28px;
-    property <length> btn-size: 28px;
-
-    property <int> hovered-idx: catcher.has-hover
-        ? clamp(floor((catcher.mouse-y - root.pad) / root.item-h), -1, 2)
-        : -1;
-
-    visible: btn-hov || catcher.has-hover || bridge.has-hover;
-    z: 2;
-    y: 28px;
-    x: -self.width + 28px;
-    width: 128px;
-    height: item-h * 3 + pad * 2;
-    border-radius: 16px;
-    corner-shape: CornerShape.squircle;
-    background: Theme.colors.primary-col;
-    backdrop-blur: 5px;
-    border-width: 1px;
-    border-color: Theme.colors.third-col;
-
-    VerticalLayout {
-        padding: root.pad;
-        alignment: start;
-
-        for label[i] in [@tr("Search"), @tr("Deep search"), @tr("Ripgrep")]: Rectangle {
-            height: root.item-h;
-            border-radius: 12px;
-            corner-shape: CornerShape.squircle;
-            background: root.hovered-idx == i ? Theme.colors.third-col : transparent;
-            Text {
-                text: label;
-                font-size: 0.85rem;
-            }
-        }
-    }
-
-    bridge := TouchArea {
-        x: root.width - root.btn-size * 4;
-        y: -root.btn-size;
-        width: root.btn-size * 3;
-        height: root.btn-size;
-
-        // Rectangle {
-        //     background: red;
-        //     opacity: 0.4;
-        // }
-    }
-
-    catcher := TouchArea {
-        mouse-cursor: pointer;
-        clicked => {
-            if root.hovered-idx == 0 {
-                ExplorerBridge.searching = !ExplorerBridge.searching;
-            }
-            else if root.hovered-idx == 1 {
-                ExplorerBridge.scan-recursive();
-                ExplorerBridge.searching-recursive = true;
-            }
-            else if root.hovered-idx == 2 {
-                ExplorerBridge.ripgrepping = true;
-            }
-        }
-    }
-}
 
 
 component TopBar inherits HorizontalLayout {
+    in-out property <ExplorerPaneState> state;
+
+    callback activate();
+    callback toggle-view-mode();
+
     padding: 12px;
     padding-left: 4px;
     padding-right: 12px;
@@ -255,6 +57,7 @@ component TopBar inherits HorizontalLayout {
         icon: Icons.chevron-left;
 
         clicked => {
+            root.activate();
             ExplorerBridge.back();
             EventResult.accept
         }
@@ -268,6 +71,7 @@ component TopBar inherits HorizontalLayout {
         icon: Icons.chevron-right;
 
         clicked => {
+            root.activate();
             ExplorerBridge.forward();
         }
     }
@@ -286,6 +90,7 @@ component TopBar inherits HorizontalLayout {
         }
 
         clicked => {
+            root.activate();
             ExplorerBridge.up();
         }
     }
@@ -295,23 +100,57 @@ component TopBar inherits HorizontalLayout {
     }
 
     Breadcrumb {
-        components: ExplorerBridge.current-dir;
-        clicked(idx) => { ExplorerBridge.navigate-to-in-current(idx); }
+        components: root.state.current-dir;
+        clicked(idx) => { root.activate(); ExplorerBridge.navigate-to-in-current(idx); }
     }
 
     Rectangle { }
 
-    s-btn := IconButton {
-        z: 1;
+    IconButtonWithDropdown {
         icon: Icons.search;
         icon-size: 16px;
-
-        SearchHover {
-            z: 4;
-            btn-hov: s-btn.hovered;
+        clicked => { root.activate(); root.state.searching = !root.state.searching; }
+        dropdown => {
+            search-opts.show();
         }
 
-        clicked => { ExplorerBridge.searching = !ExplorerBridge.searching; }
+        search-opts := MenuPopup {
+            show-on-left: true;
+            show-below: true;
+            width: parent.width;
+            height: parent.height;
+            menu-width: 208px;
+
+            MenuRow {
+                text: @tr("Search");
+                icon: Icons.search;
+                clicked => {
+                    root.activate();
+                    root.state.searching = !root.state.searching;
+                    search-opts.close();
+                }
+            }
+
+            if root.state.can-recursive-scan: MenuRow {
+                text: @tr("Deep search");
+                icon: Icons.server;
+                clicked => {
+                    root.activate();
+                    ExplorerBridge.scan-recursive();
+                    root.state.searching-recursive = true;
+                    search-opts.close();
+                }
+            }
+            MenuRow {
+                text: @tr("Ripgrep");
+                icon: Icons.text;
+                clicked => {
+                    root.activate();
+                    root.state.ripgrepping;
+                    search-opts.close();
+                }
+            }
+        }
     }
 
     Rectangle {
@@ -321,10 +160,11 @@ component TopBar inherits HorizontalLayout {
     f-btn := ToggleableIconButton {
         icon: Icons.filter;
         icon-size: 16px;
-        toggled: ExplorerBridge.filtering;
+        toggled: root.state.filtering;
 
         clicked => {
-            ExplorerBridge.filtering = !ExplorerBridge.filtering;
+            root.activate();
+            root.state.filtering = !root.state.filtering;
         }
     }
 
@@ -332,53 +172,56 @@ component TopBar inherits HorizontalLayout {
         width: 8px;
     }
 
-    IconButton {
+    if root.state.can-terminal: IconButton {
         icon: Icons.terminal;
         icon-size: 16px;
 
-        clicked => { ExplorerBridge.terminal(); }
+        clicked => { root.activate(); ExplorerBridge.terminal(); }
     }
 
     Rectangle {
         width: 8px;
     }
 
-    IconButton {
-        icon: ExplorerBridge.view == View.list ? Icons.list : ExplorerBridge.view == View.grid ? Icons.grid : Icons.pictures;
+    if ExplorerBridge.display-icons: IconButton {
+        icon: root.state.view == View.list ? Icons.list : root.state.view == View.grid ? Icons.grid : Icons.pictures;
         icon-size: 16px;
 
-        SearchHover {
-            z: 4;
-            btn-hov: s-btn.hovered;
-        }
-
         clicked => {
-            ExplorerBridge.toggle-view-mode();
+            root.activate();
+            root.toggle-view-mode();
         }
     }
 
-    Rectangle {
+    if ExplorerBridge.display-icons: Rectangle {
         width: 8px;
     }
 
     IconButton {
-        width: 28px;
-        height: 28px;
-        inner-bg: self.hovered ? Theme.colors.third-col : transparent;
+        icon: ExplorerBridge.split ? Icons.close : Icons.columns;
+        icon-size: 16px;
 
-        SvgIcon {
-            source: ExplorerBridge.split ? Icons.close : Icons.columns;
-            fg: parent.hovered ? Theme.colors.primary-font : Theme.colors.third-font;
-            size: 16px;
+        clicked => {
+            root.activate();
+            if !ExplorerBridge.split {
+                ExplorerBridge.open-split();
+            }
+            ExplorerBridge.split = !ExplorerBridge.split;
+            if !ExplorerBridge.split && ExplorerBridge.focused-split == 1 {
+                ExplorerBridge.focused-split = 0;
+                ExplorerBridge.focus-split(0);
+                ExplorerBridge.focus();
+            }
         }
-
-        clicked => { ExplorerBridge.split = !ExplorerBridge.split; }
     }
 }
 
 
 
 export component RecursiveSearch inherits GeneralModal {
+
+    in-out property <ExplorerPaneState> state;
+    in property <int> split-index;
 
     property <string> query;
 
@@ -396,8 +239,6 @@ export component RecursiveSearch inherits GeneralModal {
     property <float> min-ratio: min(0.5, min-pane-width / max(content-w, 1px));
     property <float> max-ratio: 1 - min-ratio;
 
-    // init => { self.focus(); }
-
     on-close => {
         close();
     }
@@ -407,7 +248,9 @@ export component RecursiveSearch inherits GeneralModal {
     }
 
     function close() {
-        ExplorerBridge.searching-recursive = false;
+        ExplorerBridge.focused-split = root.split-index;
+        ExplorerBridge.focus-split(root.split-index);
+        root.state.searching-recursive = false;
         ExplorerBridge.abort-recursive();
         ExplorerBridge.focus();
     }
@@ -440,21 +283,21 @@ export component RecursiveSearch inherits GeneralModal {
                     padding-bottom: 12px;
 
                     Text {
-                        text: @tr("Searching in {}", ExplorerBridge.searching-recursive-in-n);
+                        text: @tr("Searching in {}", root.state.searching-recursive-in-n);
                         font-size: 16px;
                         color: Theme.colors.primary-font;
                         font-weight: 500;
                         overflow: elide;
                     }
 
-                    if ExplorerBridge.recursive-scanning: Spinner { }
+                    if root.state.recursive-scanning: Spinner { }
                 }
 
                 VerticalLayout {
                     padding-left: 20px;
 
                     ListView {
-                        for entry[i] in ExplorerBridge.search-entries: Rectangle {
+                        for entry[i] in root.state.search-entries: Rectangle {
                             height: 20px;
                             background: ta.has-hover ? Theme.colors.third-col : transparent;
                             border-radius: 12px;
@@ -487,6 +330,8 @@ export component RecursiveSearch inherits GeneralModal {
                         le := PlainLineEdit {
                             input-text <=> query;
                             edited(needel) => {
+                                ExplorerBridge.focused-split = root.split-index;
+                                ExplorerBridge.focus-split(root.split-index);
                                 ExplorerBridge.search-recursive(needel);
                             }
                             accepted => { close(); }
@@ -635,28 +480,78 @@ component RenameModal inherits GeneralModal {
 
 
 export component Explorer inherits Rectangle {
+    // Holds cursor position before searching
+    property <int> before-search-idx;
+
+    in property <int> split-index;
+    in-out property <ExplorerPaneState> state;
+
     width: ExplorerBridge.split ? 50% : 100%;
     background: Theme.colors.secondary-col.with-alpha(Theme.config.transparency);
     backdrop-blur: Theme.blur;
     border-radius: 12px;
     corner-shape: CornerShape.squircle;
+    border-width: 1px;
+
+    function focus-pane() {
+        if ExplorerBridge.focused-split != root.split-index {
+            ExplorerBridge.focused-split = root.split-index;
+            ExplorerBridge.focus-split(root.split-index);
+        }
+    }
+
+    function activate() {
+        root.focus-pane();
+        main-fs.focus();
+    }
+
+    function persist-view() {
+        ExplorerBridge.persist-view(root.state.list-height, root.state.grid-size, root.state.view);
+    }
+
+    function zoom-in() {
+        if root.state.view == View.list {
+            root.state.list-height += 2px;
+        } else {
+            root.state.grid-size += 2px;
+        }
+        root.persist-view();
+    }
+
+    function zoom-out() {
+        if root.state.view == View.list {
+            if root.state.list-height > 28px {
+                root.state.list-height -= 2px;
+            }
+        } else if root.state.grid-size > 28px {
+            root.state.grid-size -= 2px;
+        }
+        root.persist-view();
+    }
+
+    function toggle-view-mode() {
+        root.state.view = root.state.view == View.list ? View.grid : root.state.view == View.grid ? View.photos : View.list;
+        root.persist-view();
+    }
 
     property <bool> renaming;
     property <string> new-name;
 
     property <int> focus-tick <=> ExplorerBridge.focus-tick;
-    changed focus-tick => { main-fs.focus(); }
+    changed focus-tick => {
+        if ExplorerBridge.focused-split == root.split-index {
+            main-fs.focus();
+        }
+    }
 
     property <bool> any-modal <=> WindowBridge.any-modal-open;
     changed any-modal => {
-        debug("changed");
-        if !any-modal {
+        if !any-modal && ExplorerBridge.focused-split == root.split-index {
             main-fs.focus();
         }
     }
 
     property <int> cursor;
-    // -2 = nothing hovered (not -1: list rows compare against i - 1)
     property <int> cursor-hover: -2;
 
     property <Point> drag;
@@ -673,6 +568,7 @@ export component Explorer inherits Rectangle {
 
     // Visual-mode and rubber-band anchor 
     property <int> anchor: -1;
+
     // Anchor for shift+click ranges
     property <int> click-anchor: -1;
 
@@ -686,49 +582,48 @@ export component Explorer inherits Rectangle {
     property <length> view-w: max(0px, main-fs.width - root.scrollbar-w);
 
     property <length> photos-gap: 8px;
-    property <int> photos-columns: max(1, floor((root.view-w - root.photos-gap) / (ExplorerBridge.grid-size + root.photos-gap)));
+    property <int> photos-columns: max(1, floor((root.view-w - root.photos-gap) / (root.state.grid-size + root.photos-gap)));
     property <length> photos-cell: (root.view-w - root.photos-gap * (root.photos-columns + 1)) / root.photos-columns;
 
-    property <int> grid-columns: max(1, floor(root.view-w / ExplorerBridge.grid-size));
+    property <int> grid-columns: max(1, floor(root.view-w / root.state.grid-size));
     property <length> grid-cell: root.view-w / root.grid-columns - 0.01px;
 
-    property <int> view-columns: ExplorerBridge.view == View.photos ? root.photos-columns
-        : ExplorerBridge.view == View.grid ? root.grid-columns : 1;
+    property <int> view-columns: root.state.view == View.photos ? root.photos-columns
+        : root.state.view == View.grid ? root.grid-columns : 1;
 
     property <length> alt-scroll-y;
-    property <length> scroll-y: ExplorerBridge.view == View.list ? list.content-y : root.alt-scroll-y;
-    property <View> cur-view: ExplorerBridge.view;
+    property <length> scroll-y: root.state.view == View.list ? list.content-y : root.alt-scroll-y;
+    property <View> cur-view: root.state.view;
     changed cur-view => { root.alt-scroll-y = 0px; }
 
     pure function col-at(x: length) -> int {
-        if ExplorerBridge.view == View.photos {
+        if root.state.view == View.photos {
             return clamp(floor((x - root.photos-gap / 2) / (root.photos-cell + root.photos-gap)), 0, root.photos-columns - 1);
         }
-        if ExplorerBridge.view == View.grid {
+        if root.state.view == View.grid {
             return clamp(floor(x / root.grid-cell), 0, root.grid-columns - 1);
         }
         return 0;
     }
 
     pure function row-at(y: length) -> int {
-        if ExplorerBridge.view == View.photos {
+        if root.state.view == View.photos {
             return max(0, floor((y - root.photos-gap / 2) / (root.photos-cell + root.photos-gap)));
         }
-        if ExplorerBridge.view == View.grid {
+        if root.state.view == View.grid {
             return max(0, floor(y / root.grid-cell));
         }
-        return max(0, floor(y / ExplorerBridge.list-height));
+        return max(0, floor(y / root.state.list-height));
     }
 
-    // Item index under a point (content coordinates), -1 if none.
     pure function hit(x: length, y: length) -> int {
         let r = root.row-at(y);
         let c = root.col-at(x);
         let idx = r * root.view-columns + c;
-        if idx >= ExplorerBridge.entries.length {
+        if idx >= root.state.entries.length {
             return -1;
         }
-        if ExplorerBridge.view == View.photos {
+        if root.state.view == View.photos {
             let lx = x - (root.photos-gap + c * (root.photos-cell + root.photos-gap));
             let ly = y - (root.photos-gap + r * (root.photos-cell + root.photos-gap));
             if lx < 0px || lx > root.photos-cell || ly < 0px || ly > root.photos-cell {
@@ -739,7 +634,7 @@ export component Explorer inherits Rectangle {
     }
 
     pure function is-selected(idx: int) -> bool {
-        ExplorerBridge.entries[idx].selected
+        root.state.entries[idx].selected
     }
 
     function select-cursor() {
@@ -747,13 +642,15 @@ export component Explorer inherits Rectangle {
     }
 
     function press(idx: int, ctrl: bool, shift: bool) {
-        if idx < 0 || idx >= ExplorerBridge.entries.length {
+        if idx < 0 || idx >= root.state.entries.length {
             if !ctrl {
                 ExplorerBridge.clear-selection();
                 root.anchor = -1;
             }
         } else {
-            if ctrl {
+            if ctrl && shift {
+                ExplorerBridge.add-select(root.click-anchor, idx);
+            } else if ctrl {
                 ExplorerBridge.toggle-select(idx);
                 root.click-anchor = idx;
             } else if shift {
@@ -780,18 +677,18 @@ export component Explorer inherits Rectangle {
 
         root.cursor = Math.min(
             root.row-at(root.sel-y1) * root.view-columns + root.col-at(root.sel-x1),
-            ExplorerBridge.entries.length - 1);
+            root.state.entries.length - 1);
     }
 
     function move-cursor(delta: int) {
-        let max-index = ExplorerBridge.entries.length - 1;
+        let max-index = root.state.entries.length - 1;
         root.cursor = Math.min(Math.max(root.cursor + delta, 0), max-index);
         select-cursor();
         ensure-item-visible();
     }
 
     function move-end() {
-        let max-index = ExplorerBridge.entries.length - 1;
+        let max-index = root.state.entries.length - 1;
         root.cursor = max-index;
         select-cursor();
         ensure-item-visible();
@@ -804,7 +701,7 @@ export component Explorer inherits Rectangle {
     }
 
     function ensure-item-visible() {
-        let h = ExplorerBridge.list-height;
+        let h = root.state.list-height;
         let top = root.cursor * h;
         let bottom = top + h;
 
@@ -817,37 +714,39 @@ export component Explorer inherits Rectangle {
     }
 
     pure function visible-rows() -> int {
-        (list.content-height / ExplorerBridge.list-height)
+        (list.content-height / root.state.list-height)
     }
 
     function open-at(i: int) {
-        if (i >= 0 && i < ExplorerBridge.entries.length) {
-            ExplorerBridge.open(ExplorerBridge.entries[i], i);
-            root.cursor = 0;
-        }
         clear();
+        if (i >= 0 && i < root.state.entries.length) {
+            ExplorerBridge.open(root.state.entries[i], i);
+        }
     }
 
     function wheel(dy: length) -> EventResult {
+        root.activate();
         if root.control-pressed {
-            if dy > 0 { ExplorerBridge.zoom-in(); }
-            else if dy < 0 { ExplorerBridge.zoom-out(); }
-            return EventResult.accept; // don't scroll while zooming
+            if dy > 0 { root.zoom-in(); }
+            else if dy < 0 { root.zoom-out(); }
+            // Stop scroll while zooming
+            return EventResult.accept;
         }
         return EventResult.reject;
     }
 
     function rename() {
-        root.new-name = ExplorerBridge.entries[root.cursor].name;
+        root.new-name = root.state.entries[root.cursor].name;
         root.renaming = true;
     }
 
     function clear() {
+        debug("Cleared");
         root.anchor = -1;
         reset-cursor();
         ExplorerBridge.clear-selection();
         ExplorerBridge.clear-search();
-        ExplorerBridge.searching = false;
+        root.state.searching = false;
     }
 
     function delete-permanently() {
@@ -865,6 +764,11 @@ export component Explorer inherits Rectangle {
         clear();
     }
 
+    function cut() {
+        ExplorerBridge.cut();
+        clear();
+    }
+
     function paste() {
         ExplorerBridge.paste();
         clear();
@@ -873,9 +777,7 @@ export component Explorer inherits Rectangle {
     function reset-cursor() {
         root.selecting = false;
         root.anchor = -1;
-        if (root.cursor != -1) {
-            root.cursor = 0;
-        }
+        root.cursor = 0;
     }
 
     z: 0;
@@ -889,23 +791,36 @@ export component Explorer inherits Rectangle {
 
         TopBar {
             z: 1;
+            state <=> root.state;
+            activate => { root.activate(); }
+            toggle-view-mode => { root.toggle-view-mode(); }
         }
 
-        if ExplorerBridge.filtering: HorizontalLayout {
-            padding-left: 0px;
-            padding-right: 12px;
-            padding-bottom: 8px;
-            height: ExplorerBridge.filtering ? 256px : 0;
-            animate height { duration: 500ms; }
+        if root.state.filtering: Rectangle {
+            height: fil.height;
+            fil := HorizontalLayout {
+                // alignment: stretch;
+                padding-left: 0px;
+                padding-right: 12px;
+                padding-bottom: 8px;
+                height: 256px;
+                width: 100%;
 
-            FilterPanel { }
+                FilterPanel {
+                    split-index: root.split-index;
+                    state: root.split-index == 0 ? FilterBridge.left : FilterBridge.right;
+                    activate => { root.activate(); }
+                }
+            }
         }
 
-        if ExplorerBridge.searching: Rectangle {
+        if root.state.searching: Rectangle {
             height: 32px;
             background: Theme.colors.primary-col;
             border-radius: 12px;
             corner-shape: CornerShape.squircle;
+
+            init => { root.before-search-idx = root.cursor; }
 
             SvgIcon {
                 x: 8px;
@@ -918,27 +833,38 @@ export component Explorer inherits Rectangle {
                 x: 20px;
                 rejected => {
                     main-fs.focus();
-                    ExplorerBridge.searching = false;
-                    reset-cursor();
                     ExplorerBridge.clear-search();
+
+                    root.state.searching = false;
+                    root.cursor = root.before-search-idx;
+                    root.select-cursor();
                 }
                 edited(query) => {
-                    reset-cursor();
                     ExplorerBridge.search-current(query);
+		    // Restore cursor position
+                    root.cursor = 0;
+                    root.select-cursor();
                 }
                 accepted => {
-                    reset-cursor();
+                    let first = ExplorerBridge.get-first();
+                    debug("Opending first");
+                    root.open-at(first);
                     main-fs.focus();
                 }
             }
         }
         Rectangle {
-            height: ExplorerBridge.searching ? 8px : 0px;
+            height: root.state.searching ? 8px : 0px;
         }
 
         main-fs := FocusScope {
 
             init => { self.focus(); }
+            changed has-focus => {
+                if self.has-focus {
+                    root.focus-pane();
+                }
+            }
 
             KeyBinding {
                 keys: Keys.map.delete-permanently.keys;
@@ -948,6 +874,7 @@ export component Explorer inherits Rectangle {
             KeyBinding {
                 keys: @keys(Space);
                 activated => {
+                    root.open-at(root.cursor);
                 }
             }
 
@@ -973,12 +900,24 @@ export component Explorer inherits Rectangle {
 
             KeyBinding {
                 keys: @keys(Shift + V);
-                activated => { anchor = root.cursor; }
+                activated => {
+                    if (anchor == -1) {
+                        anchor = root.cursor;
+                    } else {
+                        anchor = -1;
+                    }
+                }
             }
 
             KeyBinding {
                 keys: @keys(V);
-                activated => { anchor = root.cursor; }
+                activated => {
+                    if (anchor == -1) {
+                        anchor = root.cursor;
+                    } else {
+                        anchor = -1;
+                    }
+                }
             }
 
             KeyBinding {
@@ -1024,6 +963,14 @@ export component Explorer inherits Rectangle {
                 activated => {
                     clear();
                     ExplorerBridge.forward();
+                }
+            }
+
+            KeyBinding {
+                keys: @keys(Control + Shift + N);
+                activated => {
+                    clear();
+                    ExplorerBridge.new-folder();
                 }
             }
 
@@ -1113,7 +1060,6 @@ export component Explorer inherits Rectangle {
                 keys: Keys.map.go-inside.keys;
                 activated => {
                     root.open-at(root.cursor);
-                    clear();
                 }
             }
 
@@ -1121,7 +1067,6 @@ export component Explorer inherits Rectangle {
                 keys: Keys.map.go-inside.alt-keys;
                 activated => {
                     root.open-at(root.cursor);
-                    clear();
                 }
             }
 
@@ -1129,7 +1074,6 @@ export component Explorer inherits Rectangle {
                 keys: Keys.map.go-parent.keys;
                 activated => {
                     ExplorerBridge.up();
-                    clear();
                 }
             }
 
@@ -1137,28 +1081,27 @@ export component Explorer inherits Rectangle {
                 keys: Keys.map.go-parent.alt-keys;
                 activated => {
                     ExplorerBridge.up();
-                    clear();
                 }
             }
 
             KeyBinding {
                 keys: Keys.map.search-in-current.keys;
                 activated => {
-                    ExplorerBridge.searching = !ExplorerBridge.searching;
+                    root.state.searching = !root.state.searching;
                 }
             }
 
             KeyBinding {
                 keys: Keys.map.search-in-current.alt-keys;
                 activated => {
-                    ExplorerBridge.searching = !ExplorerBridge.searching;
+                    root.state.searching = !root.state.searching;
                 }
             }
 
             KeyBinding {
                 keys: Keys.map.search-recursively.keys;
                 activated => {
-                    ExplorerBridge.searching-recursive = true;
+                    root.state.searching-recursive = true;
                     ExplorerBridge.scan-recursive();
                 }
             }
@@ -1166,7 +1109,7 @@ export component Explorer inherits Rectangle {
             KeyBinding {
                 keys: Keys.map.search-recursively.alt-keys;
                 activated => {
-                    ExplorerBridge.searching-recursive = true;
+                    root.state.searching-recursive = true;
                     ExplorerBridge.scan-recursive();
                 }
             }
@@ -1174,14 +1117,14 @@ export component Explorer inherits Rectangle {
             KeyBinding {
                 keys: Keys.map.ripgrep.keys;
                 activated => {
-                    ExplorerBridge.ripgrepping = true;
+                    root.state.ripgrepping = true;
                 }
             }
 
             KeyBinding {
                 keys: Keys.map.ripgrep.alt-keys;
                 activated => {
-                    ExplorerBridge.ripgrepping = true;
+                    root.state.ripgrepping = true;
                 }
             }
 
@@ -1189,7 +1132,6 @@ export component Explorer inherits Rectangle {
                 keys: Keys.map.confirm.keys;
                 activated => {
                     root.open-at(root.cursor);
-                    clear();
                 }
             }
 
@@ -1197,38 +1139,37 @@ export component Explorer inherits Rectangle {
                 keys: Keys.map.confirm.alt-keys;
                 activated => {
                     root.open-at(root.cursor);
-                    clear();
                 }
             }
 
             KeyBinding {
                 keys: Keys.map.zoom-in.keys;
-                activated => { ExplorerBridge.zoom-in(); }
+                activated => { root.zoom-in(); }
             }
 
             KeyBinding {
                 keys: Keys.map.zoom-in.alt-keys;
-                activated => { ExplorerBridge.zoom-in(); }
+                activated => { root.zoom-in(); }
             }
 
             KeyBinding {
                 keys: Keys.map.zoom-out.keys;
-                activated => { ExplorerBridge.zoom-out(); }
+                activated => { root.zoom-out(); }
             }
 
             KeyBinding {
                 keys: @keys(Equals);
-                activated => { ExplorerBridge.zoom-in(); }
+                activated => { root.zoom-in(); }
             }
 
             KeyBinding {
                 keys: @keys(HyphenMinus);
-                activated => { ExplorerBridge.zoom-out(); }
+                activated => { root.zoom-out(); }
             }
 
             KeyBinding {
                 keys: Keys.map.zoom-out.alt-keys;
-                activated => { ExplorerBridge.zoom-out(); }
+                activated => { root.zoom-out(); }
             }
 
             KeyBinding {
@@ -1243,18 +1184,12 @@ export component Explorer inherits Rectangle {
 
             KeyBinding {
                 keys: Keys.map.cut.keys;
-                activated => {
-                    debug("Cut");
-                    clear();
-                }
+                activated => { cut(); }
             }
 
             KeyBinding {
                 keys: Keys.map.cut.alt-keys;
-                activated => {
-                    debug("Cut");
-                    clear();
-                }
+                activated => { cut(); }
             }
 
             KeyBinding {
@@ -1319,21 +1254,21 @@ export component Explorer inherits Rectangle {
             KeyBinding {
                 keys: Keys.map.compress.keys;
                 activated => {
-                    ExplorerBridge.compressing = true;
+                    root.state.compressing = true;
                 }
             }
 
             KeyBinding {
                 keys: Keys.map.compress.alt-keys;
                 activated => {
-                    ExplorerBridge.compressing = true;
+                    root.state.compressing = true;
                 }
             }
 
             KeyBinding {
                 keys: @keys(M);
                 activated => {
-                    ExplorerBridge.toggle-view-mode();
+                    root.toggle-view-mode();
                 }
             }
 
@@ -1361,10 +1296,10 @@ export component Explorer inherits Rectangle {
                 EventResult.reject
             }
 
-            if ExplorerBridge.view == View.photos: ListView {
+            if root.state.view == View.photos: ListView {
                 changed content-y => { root.alt-scroll-y = self.content-y; }
 
-                for i in ceil(ExplorerBridge.entries.length / root.photos-columns): HorizontalLayout {
+                for i in ceil(root.state.entries.length / root.photos-columns): HorizontalLayout {
                     padding-top: root.photos-gap;
                     padding-left: root.photos-gap;
                     padding-right: root.photos-gap;
@@ -1374,25 +1309,32 @@ export component Explorer inherits Rectangle {
                     for j in root.photos-columns: Rectangle {
                         property <int> idx: j + root.photos-columns * i;
 
-                        visible: idx < ExplorerBridge.entries.length;
+                        visible: idx < root.state.entries.length;
                         width: root.photos-cell;
                         height: root.photos-cell;
                         background: root.is-selected(idx) ? Theme.colors.fourth-col
                             : root.cursor-hover == idx ? Theme.colors.third-col : transparent;
                         border-radius: 12px;
                         corner-shape: CornerShape.squircle;
+                        clip: true;
 
-                        Image {
-                            source: ExplorerBridge.entries[idx].preview;
+                        if ExplorerBridge.display-icons: Image {
+                            source: root.state.entries[idx].preview;
                             width: parent.width;
                             height: parent.height;
-                            image-fit: cover;
+                            image-fit: contain;
+                        }
+
+                        if ExplorerBridge.ext-badges-album && root.state.entries[idx].ext != "": ExtBadge {
+                            x: parent.width - self.width - 6px;
+                            y: ExplorerBridge.ext-badges-icon ? parent.height - self.height - 6px : 6px;
+                            ext: root.state.entries[idx].ext;
                         }
                     }
                 }
             }
 
-            if ExplorerBridge.view == View.grid: ScrollView {
+            if root.state.view == View.grid: ScrollView {
                 content-width: root.view-w;
                 content-height: flex.preferred-height;
                 changed content-y => { root.alt-scroll-y = self.content-y; }
@@ -1401,7 +1343,7 @@ export component Explorer inherits Rectangle {
                     width: root.view-w;
                     spacing: 0px;
 
-                    for entry[i] in ExplorerBridge.entries: Rectangle {
+                    for entry[i] in root.state.entries: Rectangle {
                         width: root.grid-cell;
                         height: root.grid-cell;
 
@@ -1421,26 +1363,38 @@ export component Explorer inherits Rectangle {
                                 height: parent.height;
                                 cross-axis-alignment: center;
 
-                                Image {
+                                if ExplorerBridge.display-icons: Image {
                                     source: entry.preview;
                                     image-fit: contain;
                                 }
 
                                 Rectangle {
+                                    width: parent.width;
                                     height: 2.2rem;
                                     clip: true;
 
-                                    Text {
+                                    full-name := Text {
+                                        visible: false;
                                         text: entry.name;
+                                        font-size: 0.9rem;
+                                        font-weight: 500;
+                                    }
+
+                                    Text {
+                                        text: ExplorerBridge.truncate-grid-name(entry.name, entry.ext, parent.width, full-name.preferred-width);
                                         width: parent.width;
                                         horizontal-alignment: center;
                                         font-size: 0.9rem;
                                         color: Theme.colors.primary-font;
                                         font-weight: 500;
-                                        wrap: char-wrap;
-                                        overflow: elide;
                                     }
                                 }
+                            }
+
+                            if ExplorerBridge.ext-badges-grid && entry.ext != "": ExtBadge {
+                                x: parent.width - self.width - 8px;
+                                y: ExplorerBridge.ext-badges-icon ? parent.height - 2.2rem - self.height - 6px : 8px;
+                                ext: entry.ext;
                             }
                         }
                     }
@@ -1448,13 +1402,13 @@ export component Explorer inherits Rectangle {
             }
 
             list := ListView {
-                visible: ExplorerBridge.view == View.list;
+                visible: root.state.view == View.list;
 
-                property <[DirEntry]> entries: ExplorerBridge.entries;
+                property <[DirEntry]> entries: root.state.entries;
 
                 for entry[i] in entries: Rectangle {
                     width: parent.width - 12px;
-                    height: ExplorerBridge.list-height;
+                    height: root.state.list-height;
                     background: is-selected(i) ? (mod(i,2) == 0 ? Theme.colors.fourth-col : Theme.colors.fourth-col.with-alpha(0.75)) :
                         cursor-hover == i ? Theme.colors.third-col : transparent;
                     border-radius: 12px;
@@ -1466,6 +1420,7 @@ export component Explorer inherits Rectangle {
                     border-bottom-right-radius: is-selected(i + 1) || root.cursor-hover == i + 1 ? 0px : 12px;
 
                     corner-shape: CornerShape.squircle;
+
                     transform-scale-y: (root.cursor-pressed && root.cursor-hover == i && !root.selecting) ? 0.99 : 1.0;
                     transform-scale-x: (root.cursor-pressed && root.cursor-hover == i && !root.selecting) ? 0.998 : 1.0;
 
@@ -1475,19 +1430,20 @@ export component Explorer inherits Rectangle {
                         cross-axis-alignment: center;
                         spacing: 12px;
 
-                        Rectangle {
+                        if ExplorerBridge.display-icons: Rectangle {
                             border-radius: 8px;
                             corner-shape: CornerShape.squircle;
-                            // width: img.width;
-                            // height: img.height;
+                            width: img.width;
+                            height: img.height;
                             clip: true;
 
-                            // img := Image {
-                            //     source: entry.preview;
-                            //     width: ExplorerBridge.list-height - 12px;
-                            //     height: ExplorerBridge.list-height - 12px;
-                            //     image-fit: contain;
-                            // }
+                            img := Image {
+                                source: entry.preview;
+                                width: root.state.list-height - 12px;
+                                height: root.state.list-height - 12px;
+                                image-fit: contain;
+                                // colorize: entry.type == EntryType.directory ? Theme.compl-col : transparent;
+                            }
                         }
 
                         Text {
@@ -1505,13 +1461,14 @@ export component Explorer inherits Rectangle {
                             color: Theme.colors.third-font;
                             font-weight: 400;
                         }
+
+                        if ExplorerBridge.ext-badges-list && entry.ext != "": ExtBadge {
+                            ext: entry.ext;
+                        }
                     }
                 }
             }
 
-            // One overlay for list / photos / grid. Hit-testing is done with
-            // geometry (hit()), so click, ctrl/shift-click and rubber band
-            // behave identically in every view.
             ov := TouchArea {
                 x: 0px;
                 width: root.view-w;
@@ -1525,7 +1482,9 @@ export component Explorer inherits Rectangle {
                 scroll-event(event) => { root.wheel(event.delta-y) }
 
                 pointer-event(event) => {
-                    // pointer clamped to the overlay, then converted to content coordinates
+                    if event.kind == PointerEventKind.down {
+                        root.activate();
+                    }
                     let lx = Math.min(Math.max(self.mouse-x, 0px), self.width);
                     let ly = Math.min(Math.max(self.mouse-y, 0px), self.height);
                     let cy = ly - root.scroll-y;
@@ -1556,9 +1515,13 @@ export component Explorer inherits Rectangle {
                     }
                     if event.button == PointerEventButton.right && event.kind == PointerEventKind.down {
                         if at >= 0 {
-                            // keep a multi-selection if the click lands inside it
+                            ctx.empty = false;
                             if !root.is-selected(at) { root.press(at, false, false); }
                             else { root.cursor = at; }
+                            ctx.open(self.mouse-x, self.mouse-y, self.width, self.height);
+                        } else {
+                            root.cursor = 0;
+                            ctx.empty = true;
                             ctx.open(self.mouse-x, self.mouse-y, self.width, self.height);
                         }
                     }
@@ -1589,17 +1552,25 @@ export component Explorer inherits Rectangle {
             }
 
             ctx := ContextMenu {
-                entry: ExplorerBridge.entries[root.cursor];
+                entry: root.state.entries[root.cursor];
                 entry-idx: root.cursor;
+                state: root.state;
+                activate => { root.activate(); }
 
                 action(id) => {
+                    root.activate();
                     debug("Action: ", id);
                     if id == "open" { root.open-at(root.cursor); }
                     else if id == "rename" { root.rename(); }
                     else if id == "copy" { root.copy(); }
+                    else if id == "cut" { root.cut(); }
                     else if id == "trash" { root.trash(); }
                     else if id == "delete-permanently" { root.delete-permanently(); }
-                    else if id == "compress" { ExplorerBridge.compressing = true; }
+                    else if id == "compress" {
+                        root.state.compressing = true;
+                    }
+                    else if id == "copy-path" { ExplorerBridge.copy-path(root.cursor); }
+                    else if id == "email" { ExplorerBridge.email-item(root.cursor); }
                     main-fs.focus();
                 }
             }
@@ -1628,7 +1599,6 @@ export component Explorer inherits Rectangle {
             }
 
             Rectangle {
-                z: 1;
                 x: parent.width - self.width;
                 y: parent.height - self.height + 8px;
                 width: it-l.preferred-width;
@@ -1636,6 +1606,7 @@ export component Explorer inherits Rectangle {
                 background: Theme.colors.secondary-col;
                 border-top-left-radius: 12px;
                 corner-shape: CornerShape.squircle;
+
                 it-l := HorizontalLayout {
                     alignment: end;
                     padding-right: 12px;
@@ -1643,7 +1614,7 @@ export component Explorer inherits Rectangle {
                     cross-axis-alignment: center;
 
                     Text {
-                        text: "\{ExplorerBridge.entries.length} items";
+                        text: "\{root.state.entries.length} items";
                         font-size: 11px;
                         color: Theme.colors.primary-font;
                         font-weight: 500;
@@ -1668,10 +1639,65 @@ export component Explorer inherits Rectangle {
         }
     }
 
-    if ExplorerBridge.compressing: CompressModal {
+    if root.state.name-conflict-open: NameConflictModal {
+        source-name: root.state.name-conflict-source;
+        destination: root.state.name-conflict-destination;
+        destination-is-directory: root.state.name-conflict-destination-is-directory;
+        conflict-index: root.state.name-conflict-index;
+        conflict-count: root.state.name-conflict-count;
+        new-name <=> root.state.name-conflict-new-name;
+        renaming <=> root.state.name-conflict-renaming;
+        apply-to-all <=> root.state.name-conflict-apply-all;
+
+        restore-focus => { main-fs.focus(); }
+        on-close => {
+            ExplorerBridge.name-conflict-cancel(root.split-index);
+            main-fs.focus();
+        }
+        replace => {
+            ExplorerBridge.name-conflict-replace(root.split-index, root.state.name-conflict-apply-all);
+        }
+        choose-name => {
+            ExplorerBridge.name-conflict-rename(root.split-index, root.state.name-conflict-new-name);
+        }
+    }
+
+    if root.state.compressing: CompressModal {
         on-close => {
             main-fs.focus();
-            ExplorerBridge.compressing = false;
+            root.state.compressing = false;
+        }
+    }
+}
+
+export component FilePicker inherits Rectangle {
+    height: 81px;
+    background: Theme.colors.primary-col;
+    border-radius: 8px;
+    corner-shape: CornerShape.squircle;
+
+    HorizontalLayout {
+        padding: 20px;
+        cross-axis-alignment: end;
+
+        VerticalLayout {
+            height: 32px;
+            alignment: start;
+
+            Text {
+                text: ExplorerBridge.file-picker-label;
+                font-size: 1.5rem;
+                font-weight: 600;
+            }
+        }
+
+        Rectangle { }
+
+        PrimaryButton {
+            text: @tr("Open");
+
+            clicked => {
+            }
         }
     }
 }

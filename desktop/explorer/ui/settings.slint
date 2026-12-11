@@ -1,6 +1,11 @@
-import { ScrollView, TextEdit, VerticalBox, LineEdit } from "std-widgets.slint";
 import {
-    IconsEditor,
+    ScrollView,
+    TextEdit,
+    VerticalBox,
+    LineEdit,
+    ListView,
+} from "std-widgets.slint";
+import {
     ChangeShortcut,
     FontModal,
 } from "../../shared/settings.slint";
@@ -9,13 +14,15 @@ import {
     PrimaryButton,
     PlainLineEdit,
     Switch,
-    Dropdown,
+    ThemeSelection,
     LangSelection,
     Slider,
     GeneralModal,
+    SettingsTab,
     IconButton,
     SvgIcon,
     SettingsRow,
+    SettingsPage,
 } from "../../shared/elements.slint";
 import { WindowBridge } from "../../shared/window.slint";
 import {
@@ -27,8 +34,11 @@ import {
     ShortcutGroupView,
 } from "../../shared/keys_shared.slint";
 import { Icons } from "../../shared/icons.slint";
-import { ExplorerBridge } from "explorer/bridge.slint";
+import { ExplorerBridge, ExtBadge } from "explorer/bridge.slint";
 import { SetTerminalCommandBridge } from "terminal.slint";
+import { ColorPicker } from "../../shared/color_picker.slint";
+
+export struct ExtBadgeColor { ext: string, colors: [color] }
 
 
 export global SettingsBridge {
@@ -42,13 +52,37 @@ export global SettingsBridge {
 
     in-out property <float> thumbnails-cache;
 
-    property <int> tab-count: 6;
+    in-out property <bool> show-extensions: true;
+    in-out property <bool> display-icons;
+    in-out property <bool> ext-badges-list;
+    in-out property <bool> ext-badges-grid;
+    in-out property <bool> display-thumbnails;
+    in-out property <bool> ext-badges-album;
+    in-out property <bool> ext-badges-icon;
+    out property <bool> any-ext-badges: ext-badges-list || ext-badges-grid || ext-badges-album;
+    in-out property <bool> colorize-ext-badges;
+    in-out property <bool> ext-badges-config-on;
+    in-out property <[ExtBadgeColor]> ext-badge-colors;
+
+    property <int> tab-count: 7;
 
     pure callback map-thumbnails-cache-size(float) -> string;
     pure callback set-thumbnails-cache-size(float);
 
+    callback set-show-extensions(bool);
+    callback set-display-icons(bool);
+    callback set-display-thumbnails(bool);
+    callback set-ext-badges-list(bool);
+    callback set-ext-badges-grid(bool);
+    callback set-ext-badges-album(bool);
+    callback set-ext-badges-icon(bool);
+    callback set-colorize-ext-badges(bool);
+    callback add-ext-badge-color(string, [color]);
+    callback remove-ext-badge-color(int);
+
     callback change-default-dir();
     callback bind-global-shortcut();
+    callback open-gallery();
 
     callback open-zoxide-github();
     in-out property <bool> update-zoxide;
@@ -66,125 +100,6 @@ export global SettingsBridge {
 }
 
 
-component SettingsPage inherits FocusScope {
-
-    init => {
-        self.focus();
-        SettingsBridge.selected-row = -1;
-    }
-
-    in property <string> title;
-    in property <string> subtitle;
-    in property <int> row-count: 0;
-
-    KeyBinding {
-        keys: @keys(J);
-        activated => {
-            SettingsBridge.selected-row = Math.min(SettingsBridge.selected-row + 1, row-count - 1);
-        }
-    }
-
-    KeyBinding {
-        keys: @keys(K);
-        activated => {
-            SettingsBridge.selected-row = Math.max(SettingsBridge.selected-row - 1, 0);
-        }
-    }
-
-    KeyBinding {
-        keys: @keys(UpArrow);
-        activated => {
-            SettingsBridge.selected-row = Math.max(SettingsBridge.selected-row - 1, 0);
-        }
-    }
-
-    KeyBinding {
-        keys: @keys(DownArrow);
-        activated => {
-            SettingsBridge.selected-row = Math.min(SettingsBridge.selected-row + 1, row-count - 1);
-        }
-    }
-
-    ScrollView {
-        VerticalLayout {
-
-            padding: 20px;
-            padding-top: 16px;
-            spacing: 6px;
-            alignment: start;
-
-            Text {
-                text: title;
-                color: Theme.colors.primary-font;
-                font-size: 1.5rem;
-                font-weight: 600;
-            }
-
-            if subtitle != "":Text {
-                text: subtitle;
-                color: Theme.colors.third-font;
-                font-size: 0.9rem;
-                font-weight: 400;
-            }
-
-            Rectangle {
-                height: 4px;
-            }
-
-            @children
-        }
-    }
-}
-
-component SettingsTab inherits Rectangle {
-    in property <string> tab-name;
-    in property <int> tab-idx;
-    in property <image> icon;
-    in property <length> icon-size;
-
-    height: 28px;
-    border-radius: 12px;
-    corner-shape: CornerShape.squircle;
-    background: SettingsBridge.active-tab == tab-idx ? Theme.colors.secondary-col
-        : (ta.has-hover ? Theme.colors.secondary-col : transparent);
-    border-width: 1px;
-    border-color: SettingsBridge.active-tab == tab-idx ? Theme.colors.fourth-col : transparent;
-    transform-scale: ta.pressed ? 0.9875 : 1.0;
-
-    animate transform-scale {
-        duration: 20ms;
-        easing: ease;
-    }
-
-    HorizontalLayout {
-        cross-axis-alignment: center;
-        alignment: start;
-        padding-left: 12px;
-        spacing: 8px;
-
-        SvgIcon {
-            source: root.icon;
-            size: root.icon-size;
-        }
-
-        Text {
-            vertical-alignment: center;
-            text: tab-name;
-            color: SettingsBridge.active-tab == tab-idx
-                ? Theme.colors.primary-font
-                : (ta.has-hover ? Theme.colors.primary-font : Theme.colors.secondary-font);
-            font-size: 0.9rem;
-            font-weight: 400;
-        }
-    }
-
-    ta := TouchArea {
-        enabled: SettingsBridge.open;
-        clicked => {
-            SettingsBridge.active-tab = tab-idx;
-        }
-    }
-}
 
 component General inherits SettingsPage {
 
@@ -240,9 +155,25 @@ component General inherits SettingsPage {
 
 component Explorer inherits SettingsPage {
     title: @tr("Explorer");
-    row-count: 3;
+    row-count: 6;
 
     SettingsRow {
+        idx: 2;
+        title: @tr("Thumbnails");
+        subtitle: @tr("Display file thumbnails");
+
+        Switch {
+            checked <=> SettingsBridge.display-thumbnails;
+            toggled(on) => { SettingsBridge.set-display-thumbnails(on); }
+        }
+    }
+
+    if SettingsBridge.display-thumbnails: Rectangle {
+        height: 1px;
+        background: Theme.colors.fourth-col.with-alpha(0.5);
+    }
+
+    if SettingsBridge.display-thumbnails: SettingsRow {
         idx: 2;
         title: @tr("Thumbnails cache");
         subtitle: @tr("Set maximum cache size for thumbnails");
@@ -277,10 +208,97 @@ component Explorer inherits SettingsPage {
     }
 
     SettingsRow {
-        title: @tr("Extensions badges");
-        subtitle: @tr("Display colored extensions badges on top of file icon");
+        title: @tr("Icons");
+        subtitle: @tr("Display file icons");
+
         Switch {
-            toggled => {}
+            checked <=> SettingsBridge.display-icons;
+            toggled(on) => { SettingsBridge.set-display-icons(on); }
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: Theme.colors.fourth-col.with-alpha(0.5);
+    }
+
+    SettingsRow {
+        title: @tr("Extension badges (list)");
+        subtitle: @tr("Display colored extension badges in list view");
+        Switch {
+            checked <=> SettingsBridge.ext-badges-list;
+            toggled(on) => { SettingsBridge.set-ext-badges-list(on); }
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: Theme.colors.fourth-col.with-alpha(0.5);
+    }
+
+    SettingsRow {
+        title: @tr("Extension badges (grid)");
+        subtitle: @tr("Display colored extension badges in grid view");
+        Switch {
+            checked <=> SettingsBridge.ext-badges-grid;
+            toggled(on) => { SettingsBridge.set-ext-badges-grid(on); }
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: Theme.colors.fourth-col.with-alpha(0.5);
+    }
+
+    SettingsRow {
+        title: @tr("Extension badges (album)");
+        subtitle: @tr("Display colored extension badges in album view");
+        Switch {
+            checked <=> SettingsBridge.ext-badges-album;
+            toggled(on) => { SettingsBridge.set-ext-badges-album(on); }
+        }
+    }
+
+    if SettingsBridge.any-ext-badges: Rectangle {
+        height: 1px;
+        background: Theme.colors.fourth-col.with-alpha(0.5);
+    }
+
+    if SettingsBridge.any-ext-badges: SettingsRow {
+        title: @tr("Badge over icon");
+        subtitle: @tr("Display badges over the file icon in grid and album view");
+        Switch {
+            checked <=> SettingsBridge.ext-badges-icon;
+            toggled(on) => { SettingsBridge.set-ext-badges-icon(on); }
+        }
+    }
+
+    if SettingsBridge.any-ext-badges: Rectangle {
+        height: 1px;
+        background: Theme.colors.fourth-col.with-alpha(0.5);
+    }
+
+    if SettingsBridge.any-ext-badges: SettingsRow {
+        title: @tr("Colorize badges");
+        subtitle: @tr("Colorize extensions badges using random or specified colors");
+
+        HorizontalLayout {
+
+            spacing: 12px;
+            cross-axis-alignment: center;
+
+            if SettingsBridge.colorize-ext-badges: IconButton {
+                icon: Icons.tool;
+                fg: self.hovered ? Theme.colors.primary-font : Theme.colors.third-font;
+                icon-size: 16px;
+
+                clicked => { SettingsBridge.ext-badges-config-on = true; }
+            }
+
+            Switch {
+                checked <=> SettingsBridge.colorize-ext-badges;
+                toggled(on) => { SettingsBridge.set-colorize-ext-badges(on); }
+            }
         }
     }
 
@@ -293,7 +311,8 @@ component Explorer inherits SettingsPage {
         title: @tr("File extensions");
         subtitle: @tr("Display file extensions");
         Switch {
-            toggled => {}
+            checked: SettingsBridge.show-extensions;
+            toggled(on) => { SettingsBridge.set-show-extensions(on); }
         }
     }
 }
@@ -303,15 +322,11 @@ component Appearance inherits SettingsPage {
     row-count: 5;
 
     SettingsRow {
+        z: 1;
         title: @tr("Theme");
-        subtitle: Theme.themes[Theme.mode].name;
-        PrimaryButton {
-            text: @tr("Change");
-            clicked => {
-                Theme.theme-selector = true;
-                SettingsBridge.open = false;
-            }
-        }
+        subtitle: @tr("Select color theme.");
+
+        ThemeSelection { }
     }
 
     Rectangle {
@@ -337,23 +352,23 @@ component Appearance inherits SettingsPage {
         background: Theme.colors.fourth-col.with-alpha(0.5);
     }
 
-    SettingsRow {
-        idx: 1;
-        title: @tr("Icons");
-        subtitle: @tr("Edit icons set");
+    // SettingsRow {
+    //     idx: 1;
+    //     title: @tr("Icons");
+    //     subtitle: @tr("Edit icons set");
+    //
+    //     PrimaryButton {
+    //         text: @tr("Edit");
+    //         clicked => {
+    //             SettingsBridge.icons-config = true;
+    //         }
+    //     }
+    // }
 
-        PrimaryButton {
-            text: @tr("Edit");
-            clicked => {
-                SettingsBridge.icons-config = true;
-            }
-        }
-    }
-
-    Rectangle {
-        height: 1px;
-        background: Theme.colors.fourth-col.with-alpha(0.5);
-    }
+    // Rectangle {
+    //     height: 1px;
+    //     background: Theme.colors.fourth-col.with-alpha(0.5);
+    // }
 
     SettingsRow {
         idx: 2;
@@ -525,12 +540,75 @@ component Zoxide inherits SettingsPage {
 
     SettingsRow {
         title: @tr("Update zoxide database");
-        subtitle: @tr("Browsing will update zoxide database. \nIf disabled Nectan will maintain its own (separate) database.\nZoxide doesn't need to be installed.");
+        subtitle: @tr("Zoxide is always searched. \nIf disabled, browsing updates only Nectan's separate recent-path database.");
 
         Switch {
             checked <=> SettingsBridge.update-zoxide;
             toggled => {
                 SettingsBridge.toggle-update-zoxide();
+            }
+        }
+    }
+}
+
+component Clipboard inherits SettingsPage {
+    title: @tr("Clipboard");
+    row-count: 5;
+
+    SettingsRow {
+        title: @tr("Enable universal clipboard");
+        subtitle: @tr("Share clipboard with devices on your local network.");
+
+        Switch { }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: Theme.colors.fourth-col.with-alpha(0.5);
+    }
+
+    SettingsRow {
+        title: @tr("Connect Nectan embedding server");
+        subtitle: @tr("");
+        PrimaryButton {
+            image: Icons.server;
+            text: @tr("Connect");
+            clicked => {
+                SettingsBridge.open-zoxide-github();
+            }
+        }
+    }
+}
+
+component Cloud inherits SettingsPage {
+    title: @tr("Cloud");
+    row-count: 5;
+
+    SettingsRow {
+        title: @tr("Connect cloud account");
+        subtitle: @tr("Sign in to your cloud");
+
+        PrimaryButton {
+            text: @tr("Sing in");
+            clicked => {
+		    // Cloud sing in
+	    }
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: Theme.colors.fourth-col.with-alpha(0.5);
+    }
+
+    SettingsRow {
+        title: @tr("Connect Nectan embedding server");
+        subtitle: @tr("");
+        PrimaryButton {
+            image: Icons.server;
+            text: @tr("Connect");
+            clicked => {
+                SettingsBridge.open-zoxide-github();
             }
         }
     }
@@ -803,6 +881,199 @@ component Shortcuts inherits SettingsPage {
     }
 }
 
+component ExtBadgesConfig inherits GeneralModal {
+
+    property <string> new-ext;
+    property <[color]> new-colors: [#ff5a76];
+    property <bool> picking: false;
+
+    on-close => { SettingsBridge.ext-badges-config-on = false; }
+
+    function submit() {
+        if root.new-ext != "" {
+            SettingsBridge.add-ext-badge-color(root.new-ext, root.new-colors);
+            root.new-ext = "";
+        }
+    }
+
+    card := Rectangle {
+        width: min(560px, parent.width - 48px);
+        height: content.preferred-height;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+
+        background: Theme.colors.primary-col;
+        border-radius: Theme.config.round-edges ? 24px : 4px;
+        corner-shape: CornerShape.squircle;
+        border-width: 1px;
+        border-color: Theme.colors.fourth-col;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #00000050;
+        drop-shadow-offset-y: 8px;
+
+        TouchArea {
+            clicked => {}
+        }
+
+        content := VerticalLayout {
+            padding: 20px;
+            padding-top: 16px;
+
+            Text {
+                color: Theme.colors.primary-font;
+                text: @tr("Extension badge colors");
+                font-weight: 600;
+                font-size: 20px;
+            }
+
+            Text {
+                text: @tr("Customize extension badges");
+                font-size: 12px;
+                color: Theme.colors.third-font;
+                wrap: word-wrap;
+            }
+
+            Rectangle {
+                height: 12px;
+            }
+
+            Rectangle {
+                height: 220px;
+                border-radius: 12px;
+                corner-shape: CornerShape.squircle;
+                background: Theme.colors.secondary-col;
+                border-width: 1px;
+                border-color: Theme.colors.hover-col;
+                clip: true;
+
+                if SettingsBridge.ext-badge-colors.length == 0: Text {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    text: @tr("No custom colors yet.");
+                    color: Theme.colors.third-font;
+                    font-size: 13px;
+                }
+
+                ListView {
+                    width: parent.width;
+                    height: parent.height;
+
+                    for item[i] in SettingsBridge.ext-badge-colors: Rectangle {
+                        height: 40px;
+
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            spacing: 10px;
+                            cross-axis-alignment: center;
+
+                            ExtBadge {
+                                ext: item.ext;
+                            }
+
+                            Text {
+                                text: "\{item.colors.length} \{item.colors.length == 1 ? "color" : "colors"}";
+                                font-size: 11px;
+                                color: Theme.colors.third-font;
+                            }
+
+                            Rectangle { }
+
+                            IconButton {
+                                icon: Icons.close;
+                                icon-size: 14px;
+
+                                clicked => {
+                                    SettingsBridge.remove-ext-badge-color(i);
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            y: parent.height - 1px;
+                            width: 100%;
+                            height: 1px;
+                            background: Theme.colors.fourth-col.with-alpha(0.3);
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 12px;
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                cross-axis-alignment: center;
+
+                Rectangle {
+                    width: 170px;
+                    height: 34px;
+                    border-radius: 8px;
+                    corner-shape: CornerShape.squircle;
+                    background: Theme.colors.third-col;
+
+                    PlainLineEdit {
+                        width: 100%;
+                        height: 100%;
+                        input-text <=> root.new-ext;
+                        placeholder-text: @tr("Extension (e.g. rs)");
+
+                        accepted => { root.submit(); }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 3px;
+                    cross-axis-alignment: center;
+
+                    for c in root.new-colors: Rectangle {
+                        width: 16px;
+                        height: 16px;
+                        border-radius: 5px;
+                        corner-shape: CornerShape.squircle;
+                        background: c;
+                    }
+                }
+
+                PrimaryButton {
+                    text: @tr("Pick");
+                    alt: true;
+
+                    clicked => {
+                        root.picking = !root.picking;
+                    }
+                }
+
+                Rectangle { }
+
+                PrimaryButton {
+                    text: @tr("Add");
+                    button-enabled: root.new-ext != "";
+
+                    clicked => {
+                        root.submit();
+                    }
+                }
+            }
+
+            if root.picking: ColorPicker {
+                initial: root.new-colors;
+
+                preview(cs) => {
+                    root.new-colors = cs;
+                }
+
+                committed(cs) => {
+                    root.new-colors = cs;
+                    root.picking = false;
+                }
+            }
+        }
+    }
+}
+
 export component Settings inherits GeneralModal {
 
     on-close => { SettingsBridge.open = false; }
@@ -868,6 +1139,7 @@ export component Settings inherits GeneralModal {
                     SettingsTab {
                         tab-idx: 0;
                         tab-name: @tr("General");
+                        active-tab <=> SettingsBridge.active-tab;
                         icon-size: 14px;
                         icon: Icons.settings;
                     }
@@ -875,6 +1147,7 @@ export component Settings inherits GeneralModal {
                     SettingsTab {
                         tab-idx: 1;
                         tab-name: @tr("Appearance");
+                        active-tab <=> SettingsBridge.active-tab;
                         icon-size: 14px;
                         icon: Icons.palette;
                     }
@@ -883,28 +1156,40 @@ export component Settings inherits GeneralModal {
                         tab-idx: 2;
                         tab-name: @tr("Shortcuts");
                         icon-size: 14px;
+                        active-tab <=> SettingsBridge.active-tab;
                         icon: Icons.key;
                     }
 
                     SettingsTab {
                         tab-idx: 3;
                         tab-name: @tr("Explorer");
+                        active-tab <=> SettingsBridge.active-tab;
                         icon-size: 14px;
-                        icon: Icons.directory;
+                        icon: Icons.flag;
                     }
 
                     SettingsTab {
                         tab-idx: 4;
-                        tab-name: @tr("Zoxide");
+                        tab-name: @tr("Cloud");
+                        active-tab <=> SettingsBridge.active-tab;
                         icon-size: 14px;
-                        icon: Icons.terminal;
+                        icon: Icons.cloud;
                     }
 
                     SettingsTab {
                         tab-idx: 5;
                         tab-name: @tr("Gallery");
+                        active-tab <=> SettingsBridge.active-tab;
                         icon-size: 14px;
                         icon: Icons.pictures;
+                    }
+
+                    SettingsTab {
+                        tab-idx: 6;
+                        tab-name: @tr("Zoxide");
+                        active-tab <=> SettingsBridge.active-tab;
+                        icon-size: 14px;
+                        icon: Icons.terminal;
                     }
                 }
 
@@ -921,9 +1206,11 @@ export component Settings inherits GeneralModal {
 
                 if SettingsBridge.active-tab == 3: Explorer { }
 
-                if SettingsBridge.active-tab == 4: Zoxide { }
+                if SettingsBridge.active-tab == 4: Cloud { }
 
                 if SettingsBridge.active-tab == 5: Gallery { }
+
+                if SettingsBridge.active-tab == 6: Zoxide { }
             }
         }
 
@@ -942,10 +1229,17 @@ export component Settings inherits GeneralModal {
             }
         }
 
-        if SettingsBridge.icons-config: IconsEditor {
+        // if SettingsBridge.icons-config: IconsEditor {
+        //     on-close => {
+        //         fs.focus();
+        //         SettingsBridge.icons-config = false;
+        //     }
+        // }
+
+        if SettingsBridge.ext-badges-config-on: ExtBadgesConfig {
             on-close => {
                 fs.focus();
-                SettingsBridge.icons-config = false;
+                SettingsBridge.ext-badges-config-on = false;
             }
         }
     }

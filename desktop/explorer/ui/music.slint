@@ -7,8 +7,6 @@ import {
     GeneralModal,
     TextButton,
     SvgIcon,
-    ShortcutRow,
-    ShortcutsModal,
 } from "../../shared/elements.slint";
 import { WindowBridge } from "../../shared/window.slint";
 import { Icons } from "../../shared/icons.slint";
@@ -230,7 +228,7 @@ component TrackInfo inherits VerticalLayout {
 }
 
 export component MusicPlayer inherits Window {
-    title: "Nectan Music Player";
+    title: "Nectan Music";
     preferred-width: 1080px;
     preferred-height: 720px;
     min-width: 128px;
@@ -939,66 +937,66 @@ export component MusicPlayer inherits Window {
         on-close => { fs.focus(); root.artwork-inspect = false; }
     }
 
-    if root.shortcuts: ShortcutsModal {
-        ShortcutRow {
-            text: @tr("Play / pause");
-            keys: @keys(Space);
-        }
-
-        ShortcutRow {
-            text: @tr("Toggle fullscreen");
-            keys: @keys(F11);
-            alt-keys: @keys(F);
-        }
-
-        ShortcutRow {
-            text: @tr("Show shortcuts");
-            keys: @keys(S);
-        }
-
-        ShortcutRow {
-            text: @tr("Exit fullscreen and restore window");
-            keys: @keys(Escape);
-        }
-
-        ShortcutRow {
-            text: @tr("Volume up");
-            keys: @keys(K);
-            alt-keys: @keys(UpArrow);
-        }
-
-        ShortcutRow {
-            text: @tr("Volume down");
-            keys: @keys(J);
-            alt-keys: @keys(DownArrow);
-        }
-
-        ShortcutRow {
-            text: @tr("Next track");
-            keys: @keys(RightArrow);
-            alt-keys: @keys(L);
-        }
-
-        ShortcutRow {
-            text: @tr("Previous track");
-            keys: @keys(LeftArrow);
-            alt-keys: @keys(H);
-        }
-
-        ShortcutRow {
-            text: @tr("Seek to 0%–90%");
-            keys: @keys(Digit0);
-            alt-keys: @keys(Digit9);
-            alt-separator: "–";
-        }
-
-        ShortcutRow {
-            text: @tr("Properties");
-            keys: @keys(I);
-        }
-
-        on-close => { fs.focus(); root.shortcuts = false; }
-    }
+    // if root.shortcuts: ShortcutsModal {
+    //     ShortcutRow {
+    //         text: @tr("Play / pause");
+    //         keys: @keys(Space);
+    //     }
+    //
+    //     ShortcutRow {
+    //         text: @tr("Toggle fullscreen");
+    //         keys: @keys(F11);
+    //         alt-keys: @keys(F);
+    //     }
+    //
+    //     ShortcutRow {
+    //         text: @tr("Show shortcuts");
+    //         keys: @keys(S);
+    //     }
+    //
+    //     ShortcutRow {
+    //         text: @tr("Exit fullscreen and restore window");
+    //         keys: @keys(Escape);
+    //     }
+    //
+    //     ShortcutRow {
+    //         text: @tr("Volume up");
+    //         keys: @keys(K);
+    //         alt-keys: @keys(UpArrow);
+    //     }
+    //
+    //     ShortcutRow {
+    //         text: @tr("Volume down");
+    //         keys: @keys(J);
+    //         alt-keys: @keys(DownArrow);
+    //     }
+    //
+    //     ShortcutRow {
+    //         text: @tr("Next track");
+    //         keys: @keys(RightArrow);
+    //         alt-keys: @keys(L);
+    //     }
+    //
+    //     ShortcutRow {
+    //         text: @tr("Previous track");
+    //         keys: @keys(LeftArrow);
+    //         alt-keys: @keys(H);
+    //     }
+    //
+    //     ShortcutRow {
+    //         text: @tr("Seek to 0%–90%");
+    //         keys: @keys(Digit0);
+    //         alt-keys: @keys(Digit9);
+    //         alt-separator: "–";
+    //     }
+    //
+    //     ShortcutRow {
+    //         text: @tr("Properties");
+    //         keys: @keys(I);
+    //     }
+    //
+    //     on-close => { fs.focus(); root.shortcuts = false; }
+    // }
 
     if PropertiesBridge.open: Properties {
         restore-focus => { fs.focus(); }
