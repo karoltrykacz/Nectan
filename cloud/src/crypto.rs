@@ -34,3 +34,13 @@ pub fn open(
     let nonce = Nonce::try_from(nonce).ok()?;
     cipher.decrypt(&nonce, Payload { msg: ct, aad }).ok()
 }
+
+/// Builds a 12-byte nonce from a monotonic counter `n`.
+///
+/// # Security
+/// Callers **must** ensure `counter` never repeats under the same encryption key
+pub fn nonce_from_counter(counter: u64) -> Nonce {
+    let mut b = [0u8; 12];
+    b[..8].copy_from_slice(&counter.to_le_bytes());
+    Nonce::from(b)
+}

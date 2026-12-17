@@ -156,6 +156,6 @@ impl Region {
 
     pub fn operator_url(&self) -> Url {
         // Url::from_str(&format!("https://{}.nectan.co", { self.as_str() })).unwrap()
-        Url::from_str(&"http://localhost:3333").unwrap()
+        Url::from_str("http://localhost:3333").unwrap()
     }
 }
