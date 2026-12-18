@@ -7,8 +7,6 @@ use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};
 use uuid::Uuid;
 
-pub const MAX_EPOCHS: usize = 10_000;
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExceededMaxCapacity(pub usize);
 

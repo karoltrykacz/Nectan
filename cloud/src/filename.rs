@@ -2,6 +2,13 @@ use crate::crypto::{
     CHACHA20_NONCE_LEN, CHACHA20_TAG_LEN, open, seal,
 };
 use chacha20poly1305::ChaCha20Poly1305;
+use rusqlite::{
+    Result as SqlResult,
+    types::{
+        FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput,
+        ValueRef,
+    },
+};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{marker::PhantomData, path::Path};
 use thiserror::Error;
@@ -31,14 +38,14 @@ pub enum NameError {
     Decryption,
 }
 
-pub struct Sealed;
+pub struct SealedName;
 pub struct PlainText;
 
 pub trait State {
     type Inner;
 }
 
-impl State for Sealed {
+impl State for SealedName {
     type Inner = Vec<u8>;
 }
 
@@ -77,7 +84,7 @@ impl std::fmt::Debug for FileName<PlainText> {
     }
 }
 
-impl std::fmt::Debug for FileName<Sealed> {
+impl std::fmt::Debug for FileName<SealedName> {
     fn fmt(
         &self,
         f: &mut std::fmt::Formatter<'_>,
@@ -136,12 +143,11 @@ impl FileName<PlainText> {
 
     pub fn seal(
         &self,
-        parent_id: Uuid,
+        id: Uuid,
         cipher: &ChaCha20Poly1305,
-    ) -> FileName<Sealed> {
-        let bytes =
-            seal(cipher, parent_id.as_bytes(), self.0.as_bytes());
-        FileName::<Sealed>::new(bytes).unwrap()
+    ) -> FileName<SealedName> {
+        let bytes = seal(cipher, id.as_bytes(), self.0.as_bytes());
+        FileName::<SealedName>::from_bytes(&bytes).unwrap()
     }
 }
 
@@ -163,8 +169,8 @@ impl<'de> Deserialize<'de> for FileName<PlainText> {
     }
 }
 
-impl FileName<Sealed> {
-    pub fn new(b: Vec<u8>) -> Result<Self, NameError> {
+impl FileName<SealedName> {
+    pub fn from_bytes(b: &[u8]) -> Result<Self, NameError> {
         if b.len() < MIN_SEALED_LEN {
             return Err(NameError::TooShort {
                 len: b.len(),
@@ -177,7 +183,7 @@ impl FileName<Sealed> {
                 max: MAX_SEALED_LEN,
             });
         }
-        Ok(Self(b, PhantomData))
+        Ok(Self(b.to_vec(), PhantomData))
     }
 
     pub fn as_bytes(&self) -> &[u8] {
@@ -186,11 +192,10 @@ impl FileName<Sealed> {
 
     pub fn open(
         &self,
-        parent_id: Uuid,
+        id: Uuid,
         cipher: &ChaCha20Poly1305,
     ) -> Result<FileName<PlainText>, NameError> {
-        let Some(bytes) = open(cipher, parent_id.as_bytes(), &self.0)
-        else {
+        let Some(bytes) = open(cipher, id.as_bytes(), &self.0) else {
             error!("Failed to decrypt filename!");
             return Err(NameError::Decryption);
         };
@@ -207,7 +212,7 @@ impl std::fmt::Display for FileName<PlainText> {
     }
 }
 
-impl std::fmt::Display for FileName<Sealed> {
+impl std::fmt::Display for FileName<SealedName> {
     fn fmt(
         &self,
         f: &mut std::fmt::Formatter<'_>,
@@ -216,7 +221,7 @@ impl std::fmt::Display for FileName<Sealed> {
     }
 }
 
-impl Serialize for FileName<Sealed> {
+impl Serialize for FileName<SealedName> {
     fn serialize<Ser: Serializer>(
         &self,
         s: Ser,
@@ -225,12 +230,12 @@ impl Serialize for FileName<Sealed> {
     }
 }
 
-impl<'de> Deserialize<'de> for FileName<Sealed> {
+impl<'de> Deserialize<'de> for FileName<SealedName> {
     fn deserialize<D: Deserializer<'de>>(
         d: D,
     ) -> Result<Self, D::Error> {
         let b = Vec::<u8>::deserialize(d)?;
-        Self::new(b).map_err(serde::de::Error::custom)
+        Self::from_bytes(&b).map_err(serde::de::Error::custom)
     }
 }
 
@@ -243,4 +248,30 @@ impl Default for FileName<PlainText> {
 fn non_utf8_err(bytes: &[u8]) -> std::string::FromUtf8Error {
     String::from_utf8(bytes.to_vec())
         .expect_err("Expected invalid UTF-8 bytes")
+}
+
+impl From<FileName<SealedName>> for Vec<u8> {
+    fn from(name: FileName<SealedName>) -> Self {
+        name.0
+    }
+}
+
+impl AsRef<[u8]> for FileName<SealedName> {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl ToSql for FileName<SealedName> {
+    fn to_sql(&self) -> SqlResult<ToSqlOutput<'_>> {
+        self.0.to_sql()
+    }
+}
+
+impl FromSql for FileName<SealedName> {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        let b = value.as_blob()?;
+        Self::from_bytes(b)
+            .map_err(|e| FromSqlError::Other(Box::new(e)))
+    }
 }

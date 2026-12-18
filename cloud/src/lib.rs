@@ -1,5 +1,13 @@
 pub mod api;
+pub(crate) mod bounded_vec;
+pub mod client;
+pub mod comment;
 pub mod crypto;
+pub(crate) mod database;
 pub mod events;
+pub mod filename;
+pub mod frecent;
 pub mod link_uuid;
+mod mount;
+pub mod password;
 pub mod region;
