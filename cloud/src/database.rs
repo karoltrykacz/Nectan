@@ -8,8 +8,8 @@ mod nodes;
 mod transfers;
 
 use crate::{
-    api::{Node, NodeType, parse_ed_key},
-    crypto::{Key, SealedKey},
+    api::{Node, NodeType},
+    crypto::{Key, SealedKey, parse_ed_key},
     filename::{FileName, SealedName},
 };
 use anyhow::Context;
@@ -30,84 +30,6 @@ use uuid::Uuid;
 
 pub const TOMBSTONE_TTL: Duration = chrono::Duration::days(30);
 
-struct NodeRow {
-    id: Uuid,
-    size: i64,
-    parent_id: Option<Uuid>,
-    node_type: NodeType,
-    sealed_key: Vec<u8>,
-    owner: Vec<u8>,
-    sealed_name: Vec<u8>,
-    epoch: i16,
-    deleted_at: Option<DateTime<Utc>>,
-}
-
-impl NodeRow {
-    fn from_row(r: &Row<'_>) -> rusqlite::Result<Self> {
-        Ok(NodeRow {
-            id: r.get("id")?,
-            parent_id: r.get("parent_id")?,
-            node_type: r.get("node_type")?,
-            sealed_key: r.get("sealed_key")?,
-            owner: r.get("owner")?,
-            sealed_name: r.get("sealed_name")?,
-            epoch: r.get("epoch")?,
-            size: r.get("size")?,
-            deleted_at: r.get("deleted_at")?,
-        })
-    }
-}
-
-fn decode_err(msg: String) -> rusqlite::Error {
-    rusqlite::Error::FromSqlConversionFailure(
-        0,
-        rusqlite::types::Type::Blob,
-        msg.into(),
-    )
-}
-
-impl ToSql for NodeType {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        let v: i64 = match self {
-            NodeType::Directory => 0,
-            NodeType::File => 1,
-        };
-        Ok(ToSqlOutput::from(v))
-    }
-}
-
-impl FromSql for NodeType {
-    fn column_result(v: ValueRef<'_>) -> FromSqlResult<Self> {
-        match v.as_i64()? {
-            0 => Ok(NodeType::Directory),
-            1 => Ok(NodeType::File),
-            n => Err(FromSqlError::OutOfRange(n)),
-        }
-    }
-}
-
-impl TryFrom<NodeRow> for Node {
-    type Error = rusqlite::Error;
-    fn try_from(r: NodeRow) -> Result<Self, rusqlite::Error> {
-        Ok(Node {
-            id: r.id,
-            size: r.size as u64,
-            parent_id: r.parent_id,
-            node_type: r.node_type,
-            sealed_key: Key::<SealedKey>::from_bytes(&r.sealed_key)
-                .map_err(|e| decode_err(e.to_string()))?,
-            sealed_name: FileName::<SealedName>::from_bytes(
-                &r.sealed_name,
-            )
-            .map_err(|e| decode_err(e.to_string()))?,
-            owner: parse_ed_key(&r.owner)
-                .map_err(|e| decode_err(e.to_string()))?,
-            epoch: r.epoch,
-            deleted_at: r.deleted_at,
-        })
-    }
-}
-
 #[derive(Debug, Clone)]
 pub struct Database {
     conn: Arc<Mutex<Connection>>,
@@ -120,6 +42,7 @@ impl Database {
         let conn = Arc::new(Mutex::new(Connection::open(path)?));
 
         let s = Database { conn };
+
         s.create_tables()?;
 
         Ok(s)
@@ -144,8 +67,8 @@ impl Database {
         Ok(std::fs::remove_file(Database::db_dir())?)
     }
 
-    /// tombstones.
-    fn run_gc(&self) -> anyhow::Result<()> {
+    /// Collect tombstones.
+    fn run_gravedigger(&self) -> anyhow::Result<()> {
         Ok(())
     }
 
@@ -166,6 +89,7 @@ impl Database {
                     epoch               SMALLINT        NOT NULL DEFAULT 0,
                     sealed_key          BLOB            NOT NULL CHECK (octet_length(sealed_key) = 60),
                     owner               BLOB            NOT NULL CHECK (octet_length(owner) = 32),
+                    name_hash           BLOB            NOT NULL CHECK (octet_length(name_hash) = 32),
                     sealed_name         BLOB            NOT NULL,
                     size                BIGINT          NOT NULL,
                     UNIQUE (id, owner),
@@ -174,6 +98,12 @@ impl Database {
             ")?;
         Ok(())
     }
+
+    // pub fn ensure_unique_name(
+    //     &self,
+    // ) -> anyhow::Result<FileName<PlainText>> {
+    //     Ok(())
+    // }
 
     pub fn purge_tables(&self) -> anyhow::Result<()> {
         let conn = self.conn.lock().unwrap();
@@ -190,7 +120,11 @@ impl Database {
     fn create_tables(&self) -> anyhow::Result<()> {
         info!("Creating tables.");
         let conn = self.conn.lock().unwrap();
+
         Database::create_nodes_table(&conn)?;
+
+        Database::create_transfers_tables(&conn)?;
+
         conn.execute_batch("
                 CREATE TABLE IF NOT EXISTS app_data (
                     id                  INTEGER         PRIMARY KEY CHECK (id = 1),
@@ -320,6 +254,88 @@ impl Database {
         .await??)
     }
 }
+
+struct NodeRow {
+    id: Uuid,
+    size: i64,
+    parent_id: Option<Uuid>,
+    node_type: NodeType,
+    sealed_key: Vec<u8>,
+    owner: Vec<u8>,
+    sealed_name: Vec<u8>,
+    name_hash: [u8; 32],
+    epoch: i32,
+    deleted_at: Option<DateTime<Utc>>,
+}
+
+impl NodeRow {
+    fn from_row(r: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(NodeRow {
+            id: r.get("id")?,
+            parent_id: r.get("parent_id")?,
+            node_type: r.get("node_type")?,
+            sealed_key: r.get("sealed_key")?,
+            name_hash: r.get("name_hash")?,
+            owner: r.get("owner")?,
+            sealed_name: r.get("sealed_name")?,
+            epoch: r.get("epoch")?,
+            size: r.get("size")?,
+            deleted_at: r.get("deleted_at")?,
+        })
+    }
+}
+
+fn decode_err(msg: String) -> rusqlite::Error {
+    rusqlite::Error::FromSqlConversionFailure(
+        0,
+        rusqlite::types::Type::Blob,
+        msg.into(),
+    )
+}
+
+impl ToSql for NodeType {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+        let v: i64 = match self {
+            NodeType::Directory => 0,
+            NodeType::File => 1,
+        };
+        Ok(ToSqlOutput::from(v))
+    }
+}
+
+impl FromSql for NodeType {
+    fn column_result(v: ValueRef<'_>) -> FromSqlResult<Self> {
+        match v.as_i64()? {
+            0 => Ok(NodeType::Directory),
+            1 => Ok(NodeType::File),
+            n => Err(FromSqlError::OutOfRange(n)),
+        }
+    }
+}
+
+impl TryFrom<NodeRow> for Node {
+    type Error = rusqlite::Error;
+    fn try_from(r: NodeRow) -> Result<Self, rusqlite::Error> {
+        Ok(Node {
+            id: r.id,
+            size: r.size as u64,
+            parent_id: r.parent_id,
+            node_type: r.node_type,
+            name_hash: blake3::Hash::from(r.name_hash),
+            sealed_key: Key::<SealedKey>::from_bytes(&r.sealed_key)
+                .map_err(|e| decode_err(e.to_string()))?,
+            sealed_name: FileName::<SealedName>::from_bytes(
+                &r.sealed_name,
+            )
+            .map_err(|e| decode_err(e.to_string()))?,
+            owner: parse_ed_key(&r.owner)
+                .map_err(|e| decode_err(e.to_string()))?,
+            epoch: r.epoch,
+            deleted_at: r.deleted_at,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     // use super::*;

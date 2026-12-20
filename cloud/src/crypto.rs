@@ -69,25 +69,30 @@ pub struct SealedHash(
     #[serde_as(as = "Bytes")] pub [u8; SEALED_BLAKE3_LEN],
 );
 
+impl SealedHash {
+    pub fn open(
+        &self,
+        node_id: Uuid,
+        cipher: &ChaCha20Poly1305,
+    ) -> anyhow::Result<blake3::Hash> {
+        let pt = open(cipher, node_id.as_bytes(), &self.0)
+            .ok_or_else(|| {
+                anyhow::anyhow!("Failed to open sealed hash.")
+            })?;
+        let bytes: [u8; 32] = pt
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("Bad hash length."))?;
+        Ok(blake3::Hash::from_bytes(bytes))
+    }
+}
+
 pub fn seal_blake3(
     hash: blake3::Hash,
+    node_id: Uuid,
     cipher: &ChaCha20Poly1305,
 ) -> SealedHash {
-    let nonce = Nonce::generate();
-    let ct = cipher
-        .encrypt(
-            &nonce,
-            Payload {
-                msg: hash.as_bytes(),
-                aad: &[],
-            },
-        )
-        .unwrap();
-
-    let mut out = [0u8; SEALED_BLAKE3_LEN];
-    out[..CHACHA20_NONCE_LEN].copy_from_slice(nonce.as_slice());
-    out[CHACHA20_NONCE_LEN..].copy_from_slice(&ct);
-    SealedHash(out)
+    let blob = seal(cipher, node_id.as_bytes(), hash.as_bytes());
+    SealedHash(blob.try_into().unwrap())
 }
 
 #[derive(Debug, thiserror::Error)]

@@ -13,7 +13,6 @@ pub struct StorageConfig {
 }
 
 impl CloudClient {
-    /// # Opens
     /// Opens an existing file for reading.
     pub async fn read_file(
         hash: blake3::Hash,
@@ -35,7 +34,7 @@ impl CloudClient {
             .await
     }
 
-    /// Creates local directory in which the files will be stored.
+    /// Creates storage directory.
     pub fn ensure_storage_exists() {
         std::fs::create_dir_all(Self::storage_dir());
     }

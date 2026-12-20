@@ -12,28 +12,22 @@ pub struct NodeVersion {
     pub created_at: DateTime<Utc>,
 }
 
-/// # Response
-/// `NodeVersion`
 #[derive(Debug, Clone, Serialize)]
 pub struct FetchLatestVersionRequest {
     pub node: Uuid,
 }
 
-/// # Response
-/// `Vec<NodeVersion>`
 #[derive(Debug, Clone, Serialize)]
 pub struct FetchAllVersionsRequest {
     pub node: Uuid,
 }
 
-/// # Deletes
 /// Prunes all previous versions, leaving current version intact.
 #[derive(Debug, Clone, Serialize)]
 pub struct PruneVersionsRequest {
     pub node: Uuid,
 }
 
-/// # Deletes
 /// Deletes provided version.
 #[derive(Debug, Clone, Serialize)]
 pub struct DeleteVersionRequest {

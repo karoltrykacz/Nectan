@@ -7,6 +7,11 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 #[derive(Debug, Serialize, Deserialize)]
+pub struct FetchEpoch {
+    pub node: Uuid,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 pub struct RenameNodeRequest {
     pub node: Uuid,
     pub new_name: FileName<SealedName>,

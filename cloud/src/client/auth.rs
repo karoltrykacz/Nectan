@@ -1,7 +1,9 @@
 use crate::{
     api::{
-        EARLY_AUTH_TTL,
-        authentication::{AuthRequest, AuthResponse, ServerNonce},
+        PrepareIdResponse,
+        authentication::{
+            AuthRequest, AuthResponse, EARLY_AUTH_TTL, ServerNonce,
+        },
         user::{RegisterUserPayload, RegisterUserRequest},
     },
     client::{CloudClient, NECTAN_URL},
@@ -19,7 +21,7 @@ use http::StatusCode;
 use rand::{Rng, rand_core::UnwrapErr, rngs::SysRng};
 use std::{sync::Arc, time::Duration};
 use tokio::sync::Mutex;
-use tracing::{info, trace, warn};
+use tracing::{debug, info, trace, warn};
 use uuid::Uuid;
 
 pub struct Session {
@@ -208,6 +210,25 @@ impl CloudClient {
             postcard::from_bytes::<ServerNonce>(&r.bytes().await?)?;
         trace!("Obtained server nonce {nonce:#?}.");
         Ok(nonce)
+    }
+
+    pub async fn prepare_id(
+        &self,
+    ) -> anyhow::Result<PrepareIdResponse> {
+        debug!("Preparing id");
+        let bearer = self.bearer().await?;
+        let r = self
+            .client
+            .post(format!("{NECTAN_URL}/prepare_id"))
+            .bearer_auth(bearer)
+            .send()
+            .await?
+            .error_for_status()?
+            .bytes()
+            .await?;
+        let r = postcard::from_bytes::<PrepareIdResponse>(&r)?;
+        debug!("Id prepared");
+        Ok(r)
     }
 
     /// Argon2 params for links.

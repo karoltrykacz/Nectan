@@ -12,7 +12,7 @@ use rusqlite::{
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{marker::PhantomData, path::Path};
 use thiserror::Error;
-use tracing::error;
+use tracing::{error, warn};
 use uuid::Uuid;
 
 pub const MAX_FILENAME_LEN: usize = 255;
@@ -141,6 +141,11 @@ impl FileName<PlainText> {
         &self.0
     }
 
+    /// Produce keyed name hash.
+    pub fn hash(&self, key: &[u8; 32]) -> blake3::Hash {
+        blake3::keyed_hash(key, self.0.as_bytes())
+    }
+
     pub fn seal(
         &self,
         id: Uuid,
@@ -148,6 +153,14 @@ impl FileName<PlainText> {
     ) -> FileName<SealedName> {
         let bytes = seal(cipher, id.as_bytes(), self.0.as_bytes());
         FileName::<SealedName>::from_bytes(&bytes).unwrap()
+    }
+
+    /// `file-a1b2c3d4`, with a random 8-char hex suffix.
+    pub fn default_name() -> Self {
+        let short = &Uuid::new_v4().simple().to_string()[..8];
+        let name = format!("file-{short}");
+        Self::from_bytes(name.into_bytes())
+            .expect("default name must satisfy PlainText validation")
     }
 }
 
@@ -200,6 +213,20 @@ impl FileName<SealedName> {
             return Err(NameError::Decryption);
         };
         FileName::<PlainText>::from_bytes(bytes)
+    }
+
+    pub fn open_or_default(
+        &self,
+        id: Uuid,
+        cipher: &ChaCha20Poly1305,
+    ) -> FileName<PlainText> {
+        match self.open(id, cipher) {
+            Ok(name) => name,
+            Err(e) => {
+                error!("{e}");
+                FileName::<PlainText>::default_name()
+            }
+        }
     }
 }
 

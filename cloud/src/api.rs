@@ -6,48 +6,22 @@ pub mod frecent;
 pub mod links;
 pub mod node_operations;
 pub mod stars;
+pub mod uploads;
 pub mod user;
 pub mod versions;
 
 use crate::bounded_vec::{BoundedVec, ExceededMaxCapacity};
 use crate::crypto::{Key, SealedKey};
 use crate::filename::{FileName, SealedName};
-use anyhow::Context;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, Utc};
 use ed25519_dalek::VerifyingKey;
 use serde::{Deserialize, Serialize};
 use serde_with::serde_as;
 use std::fmt;
-use std::time::Duration;
 use uuid::Uuid;
 
 pub const NECTAN_URL: &'static str = "http://localhost:3333";
-
-/// Auth token parameters.
-pub const AUTH_TTL: Duration = Duration::from_hours(4);
-pub const EARLY_AUTH_TTL: Duration = Duration::from_hours(3);
-
-/// Upload parameters.
-/// Miniumum size of part in multi part upload.
-pub const MIN_PART_SIZE: u64 = 32 * 1024 * 1024;
-/// Maximum size of part in multi part upload.
-pub const MAX_PART_SIZE: u64 = 1024 * 1024 * 1024;
-/// Targeted amount of parts.
-pub const TARGET_PARTS: u64 = 32;
-
-/// Calculates upload part size.
-pub fn part_size(len: impl Into<u64>) -> u64 {
-    let len: u64 = len.into();
-    len.div_ceil(TARGET_PARTS)
-        .clamp(MIN_PART_SIZE, MAX_PART_SIZE)
-}
-
-/// Calculates number of parts for a given size.
-pub fn part_count(len: impl Into<u64>) -> u64 {
-    let len: u64 = len.into();
-    len.div_ceil(part_size(len)).max(1)
-}
 
 #[derive(Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "sqlx", derive(sqlx::FromRow))]
@@ -59,57 +33,10 @@ pub struct Node {
     pub sealed_name: FileName<SealedName>,
     pub size: u64,
     pub owner: VerifyingKey,
-    pub epoch: i16,
+    pub epoch: i32,
+    /// Keyed hash of filename.
+    pub name_hash: blake3::Hash,
     pub deleted_at: Option<DateTime<Utc>>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct AckUploadRequest {
-    pub node: Node,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct PresignPartRequest {
-    pub node: Uuid,
-    pub upload_id: String,
-    pub part_number: u32,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct CompleteMultipartUploadRequest {
-    pub node: Node,
-    pub upload_id: String,
-    pub etags: BoundedVec<String, 5_000>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct PutFileRequest {
-    pub content_length: u64,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct PutFileResponse<K> {
-    pub file_id: Uuid,
-    pub kind: K,
-}
-
-/// Single part upload.
-#[derive(Debug, Serialize, Deserialize)]
-pub struct SinglePart {
-    pub url: String,
-}
-
-/// Multipart upload.
-#[derive(Debug, Serialize, Deserialize)]
-pub struct Multipart {
-    pub upload_id: String,
-}
-
-/// What the endpoint actually returns.
-#[derive(Debug, Serialize, Deserialize)]
-pub enum PutResponse {
-    Single(PutFileResponse<SinglePart>),
-    Multipart(PutFileResponse<Multipart>),
 }
 
 impl fmt::Debug for Node {
@@ -136,18 +63,6 @@ impl fmt::Debug for Node {
 pub enum NodeType {
     Directory = 0,
     File = 1,
-}
-
-/// Get file
-#[derive(Debug, Serialize, Deserialize)]
-pub struct GetFileRequest {
-    pub node: Uuid,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct GetFileResponse {
-    pub url: String,
-    pub node: Node,
 }
 
 #[serde_as]

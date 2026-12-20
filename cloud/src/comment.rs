@@ -18,6 +18,7 @@ pub struct CommentTooLongError {
 }
 
 impl Comment {
+    /// Converts a string into a `Comment`, returning error if length > `MAX_COMMENT_CHARS`.
     pub fn new(
         value: impl Into<String>,
     ) -> Result<Self, CommentTooLongError> {
