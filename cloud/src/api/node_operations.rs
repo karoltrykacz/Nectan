@@ -15,6 +15,8 @@ pub struct FetchEpoch {
 pub struct RenameNodeRequest {
     pub node: Uuid,
     pub new_name: FileName<SealedName>,
+    /// Keyed hash of plaintext filename.
+    pub name_hash: blake3::Hash,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

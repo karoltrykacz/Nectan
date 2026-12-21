@@ -1,5 +1,5 @@
 use crate::crypto::{
-    CHACHA20_NONCE_LEN, CHACHA20_TAG_LEN, open, seal,
+    CHACHA20_NONCE_LEN, CHACHA20_TAG_LEN, Key, PlainKey, open, seal,
 };
 use chacha20poly1305::ChaCha20Poly1305;
 use rusqlite::{
@@ -161,6 +161,54 @@ impl FileName<PlainText> {
         let name = format!("file-{short}");
         Self::from_bytes(name.into_bytes())
             .expect("default name must satisfy PlainText validation")
+    }
+
+    /// Converts `report.pdf` into `report (2).pdf`. `n == 0` returns the name unchanged.
+    /// Truncates the stem (on a char boundary) so the result fits MAX_FILENAME_LEN.
+    pub fn with_counter(&self, n: u32) -> Self {
+        if n == 0 {
+            return self.clone();
+        }
+        let name = self.0.as_str();
+        let (stem, ext) = match name.rfind('.') {
+            Some(i) if i > 0 => name.split_at(i),
+            _ => (name, ""),
+        };
+        let suffix = format!(" ({n})");
+
+        let (stem, ext) =
+            if suffix.len() + ext.len() + 4 > MAX_FILENAME_LEN {
+                (name, "")
+            } else {
+                (stem, ext)
+            };
+
+        let mut end = stem
+            .len()
+            .min(MAX_FILENAME_LEN - suffix.len() - ext.len());
+        while !stem.is_char_boundary(end) {
+            end -= 1;
+        }
+        Self(format!("{}{suffix}{ext}", &stem[..end]), PhantomData)
+    }
+
+    pub async fn unique<F, Fut, E>(
+        &self,
+        key: &Key<PlainKey>,
+        mut is_taken: F,
+    ) -> Result<Self, E>
+    where
+        F: FnMut(blake3::Hash) -> Fut,
+        Fut: std::future::Future<Output = Result<bool, E>>,
+    {
+        let mut n = 0;
+        loop {
+            let candidate = self.with_counter(n);
+            if !is_taken(candidate.hash(key.as_bytes())).await? {
+                return Ok(candidate);
+            }
+            n += 1;
+        }
     }
 }
 

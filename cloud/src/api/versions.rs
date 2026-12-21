@@ -12,24 +12,24 @@ pub struct NodeVersion {
     pub created_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct FetchLatestVersionRequest {
     pub node: Uuid,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct FetchAllVersionsRequest {
     pub node: Uuid,
 }
 
 /// Prunes all previous versions, leaving current version intact.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct PruneVersionsRequest {
     pub node: Uuid,
 }
 
 /// Deletes provided version.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct DeleteVersionRequest {
     pub node: Uuid,
     pub version: Uuid,

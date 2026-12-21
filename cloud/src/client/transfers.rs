@@ -14,6 +14,7 @@ use crate::{
     crypto::{CHACHA20_TAG_LEN, Key, PlainKey, nonce_from_counter},
     filename::{FileName, PlainText},
 };
+use anyhow::Context;
 use bytes::Bytes;
 use chacha20poly1305::aead::Aead;
 use futures::StreamExt;
@@ -32,6 +33,7 @@ use uuid::Uuid;
 pub struct Transfer {
     pub id: Uuid,
     pub filename: FileName<PlainText>,
+    pub key: Key<PlainKey>,
     pub parent_id: Uuid,
     pub node_id: Uuid,
     pub path: PathBuf,
@@ -99,24 +101,61 @@ const ENCRYPTED_CHUNK: usize = CHUNK as usize + 16;
 
 impl CloudClient {
     /// Shedules new file upload.
-    /// File will be uploaded as soon as there will be any worker to pick it up.
+    /// File will be uploaded as soon as there will be any worker to "pick it up".
     pub async fn shedule_file_upload(
         &self,
         parent_id: Uuid,
         path: impl AsRef<Path>,
     ) -> anyhow::Result<()> {
         // Files with non utf8, or too long filenames are not allowed.
-        let filename = FileName::<PlainText>::from_path(&path)?;
         let file = tokio::fs::File::open(&path).await?;
         let meta = file.metadata().await?;
         let start_mtime = meta.modified()?;
         let file_size = meta.len();
         let part_size = part_size(file_size) as i64;
+        let key = Key::<PlainKey>::generate();
+
+        let mut filename = FileName::<PlainText>::from_path(&path)?;
+        let mut node_id = Uuid::new_v4();
+
+        // Ensure name uniquness.
+        let name_hash = filename.hash(key.as_bytes());
+        if let Some(node) = self
+            .database
+            .check_name_collision(parent_id, name_hash)
+            .await
+            .context("Failed to ensure name uniquness.")?
+        {
+            match self.config().name_conflict_behaviour {
+                NewVersion => {
+                    // File will be uploaded as a new version of existing node.
+                    node_id = node.id;
+                }
+                Rename => {
+                    // File will be renamed to <filename> (x).<ext>
+                    let unique_name = filename
+                        .unique(&key, |h| async move {
+                            Ok::<_, rusqlite::Error>(
+                                self.database
+                                    .check_name_collision(
+                                        parent_id, h,
+                                    )
+                                    .await?
+                                    .is_some(),
+                            )
+                        })
+                        .await?;
+                    filename = unique_name;
+                }
+            }
+        };
+
         let transfer = Transfer {
             id: Uuid::new_v4(),
             filename,
             parent_id,
-            node_id: Uuid::new_v4(),
+            key: Key::<PlainKey>::generate(),
+            node_id,
             path: path.as_ref().to_path_buf(),
             size: file_size as i64,
             part_size,
@@ -127,7 +166,6 @@ impl CloudClient {
             upload_id: None,
         };
         self.database.new_transfer(transfer).await?;
-        // Ensure name uniquness.
 
         // Edge case: if for some weird reason
 
@@ -380,14 +418,6 @@ impl CloudClient {
         // uniquness of names must be ensured on client side.
         //
         // Check if filename is colliding with some other name inside parent.
-        match self.config().name_conflict_behaviour {
-            NewVersion => {
-                // File will be uploaded.
-            }
-            Rename => {
-                // File will be renamed to <filename> (x).<ext>
-            }
-        }
 
         // Finally complete upload.
         self.post("nodes/upload/complete", &r).await

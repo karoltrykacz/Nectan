@@ -65,10 +65,12 @@ pub struct CompleteUploadRequest {
 #[derive(Debug, Serialize, Deserialize)]
 pub enum CompleteUploadKind {
     SinglePart {
-        hash: SealedHash,
+        /// Keyed hash of plaintext data.
+        hash: blake3::Hash,
     },
     Multipart {
-        hash: SealedHash,
+        /// Keyed hash of plaintext data.
+        hash: blake3::Hash,
         upload_id: String,
         etags: BoundedVec<String, 5_000>,
     },

@@ -3,6 +3,7 @@ use crate::{
     database::Database,
     filename::{FileName, PlainText},
 };
+use anyhow::Context;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
@@ -90,7 +91,8 @@ impl Database {
                             id: uuid_col(r, 0)?,
                             parent_id: uuid_col(r, 1)?,
                             node_id: uuid_col(r, 2)?,
-                            filename: FileName::<PlainText>::new(n).unwrap(),
+                            filename: FileName::<PlainText>::new(n)
+                                .unwrap(),
                             path: path_from_bytes(r.get::<_, Vec<u8>>(4)?),
                             size: r.get(5)?,
                             part_size: r.get(6)?,

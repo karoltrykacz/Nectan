@@ -251,7 +251,8 @@ impl Database {
         Ok(tokio::task::spawn_blocking(move || {
             f(&conn.lock().unwrap())
         })
-        .await??)
+        .await?
+        .context("Database failure.")?)
     }
 }
 
