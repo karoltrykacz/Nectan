@@ -7,7 +7,7 @@ use crate::{
     client::{CloudClient, NECTAN_URL},
 };
 use chacha20poly1305::ChaCha20Poly1305;
-use tracing::warn;
+use tracing::{error, warn};
 use uuid::Uuid;
 
 #[derive(Debug, thiserror::Error)]
@@ -29,7 +29,7 @@ impl CloudClient {
     ) -> Result<ChaCha20Poly1305, KmsError> {
         // Found path - try it...
         if let Some(path) =
-            self.database.get_path_to_root(node).await.ok().flatten()
+            self.database.get_path(node).await.ok().flatten()
             && let Some(cipher) = self.drill_path(path)
         {
             return Ok(cipher);
@@ -37,7 +37,8 @@ impl CloudClient {
 
         // If for whatever reason local key decryption failed fetch data from server.
         // This should not happen under normal circumstances.
-        warn!("Failed to resolve cipher [{}]", node);
+        warn!("Failed to resolve cipher [{}]. Fetching path.", node);
+
         let path = self
             .fetch_path(node)
             .await
@@ -55,7 +56,7 @@ impl CloudClient {
         node: Uuid,
     ) -> Result<Key<PlainKey>, KmsError> {
         if let Some(path) =
-            self.database.get_path_to_root(node).await.ok().flatten()
+            self.database.get_path(node).await.ok().flatten()
             && let Some(key) = self.drill_key(path)
         {
             return Ok(key);
@@ -90,7 +91,7 @@ impl CloudClient {
         node: Uuid,
     ) -> Result<ChaCha20Poly1305, KmsError> {
         if let Some(path) =
-            self.database.get_path_to_root(node).await.ok().flatten()
+            self.database.get_path(node).await.ok().flatten()
             && let Some(cipher) = self.drill_path(path)
         {
             return Ok(cipher);
@@ -129,13 +130,14 @@ impl CloudClient {
         let body = postcard::to_allocvec(&FetchPathRequest { node })?;
         let resp = self
             .client
-            .post(format!("{NECTAN_URL}/nodes/path"))
+            .post(format!("{NECTAN_URL}/nodes/fetch_path"))
             .bearer_auth(bearer)
             .body(body)
             .send()
             .await?;
 
         if resp.status() == reqwest::StatusCode::NOT_FOUND {
+            error!("Path to node not found.");
             return Ok(None);
         }
 

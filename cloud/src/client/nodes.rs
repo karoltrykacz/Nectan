@@ -1,20 +1,25 @@
 //! Cloud Client Node Operations.
 
+use std::borrow::Borrow;
+
+use crate::api::node_operations::NODES_BATCH;
+use crate::bounded_vec;
 use crate::{
     api::{
-        CreateDirectoryRequest, DeleteNodeRequest, ListDirRequest,
-        ListDirResponse, Node, NodeType,
+        CreateDirectoryRequest, ListDirRequest, ListDirResponse,
+        Node, NodeType,
         node_operations::{
-            MoveNodeRequest, RenameNodeRequest, RenameNodeResponse,
+            DeleteNodeRequest, MoveNodeRequest, RenameNodeRequest,
+            TrashNodeRequest,
         },
     },
-    client::{CloudClient, kms::KmsError},
+    bounded_vec::BoundedVec,
+    client::CloudClient,
     crypto::{Key, PlainKey},
     filename::{FileName, PlainText},
 };
 use anyhow::Context;
-use thiserror::Error;
-use tracing::info;
+use tracing::{debug, error, info, trace, warn};
 use uuid::Uuid;
 
 pub enum UploadStatus {
@@ -43,28 +48,42 @@ impl CloudClient {
     pub async fn create_dir(
         &self,
         parent_id: Uuid,
-        name: FileName<PlainText>,
+        name: impl Into<String>,
     ) -> anyhow::Result<Node> {
-        info!("Creating directory [{name}]");
-
-        let r = self.prepare_id().await?;
+        debug!("Creating directory.");
+        let name = FileName::<PlainText>::new(name)?;
 
         // Create new random key.
         // Data encryption key is used to encrypt directory name and optional metadata.
         let key = Key::<PlainKey>::generate();
 
+        let r = self.obtain_nonce().await?;
+        let node_id = r.nonce;
+        let parent_key = self.get_key(parent_id).await?;
+        let parent_cipher = parent_key.cipher();
+
+        // Create keyed hash using derived secret from parent dir stable data encryption key.
+        let name_hash_key = blake3::derive_key(
+            "name-hash-secret",
+            parent_key.as_bytes(),
+        );
+        let name_hash = name.hash(&name_hash_key);
+
+        if let Some(already_existing) =
+            self.database.check_if_taken(parent_id, name_hash).await?
+        {
+            warn!("Directory already exists.");
+            return Ok(already_existing);
+        }
+
         // Seal directory name with DEK.
-        let sealed_name = name.seal(r.id, &key.cipher());
+        let sealed_name = name.seal(node_id, &key.cipher());
 
         // Seal directory DEK with parent directory DEK.
-        let parent_cipher = self.get_cipher(parent_id).await?;
-        let sealed_key = key.seal(r.id, &parent_cipher);
-
-        // Create keyed hash.
-        let name_hash = name.hash(key.as_bytes());
+        let sealed_key = key.seal(node_id, &parent_cipher);
 
         let node = Node {
-            id: r.id,
+            id: node_id,
             name_hash,
             parent_id: Some(parent_id),
             node_type: NodeType::Directory,
@@ -76,78 +95,143 @@ impl CloudClient {
             deleted_at: None,
         };
 
+        let r = CreateDirectoryRequest {
+            node,
+            auth_hash: r.hash,
+        };
+
         // Finally send prepared folder to the server.
-        let old_node = self
-            .post::<_, Node>(
-                "nodes/create_dir",
-                &CreateDirectoryRequest {
-                    node,
-                    auth_hash: r.hash,
-                },
-            )
-            .await?;
+        self.post::<_, Node>("nodes/create_dir", &r).await?;
+
+        self.or_sync(node_id, self.database.insert_node(&r.node))
+            .await;
+
         info!("Created directory [{name}]");
-        Ok(old_node)
+
+        Ok(r.node)
     }
 
     /// Move node.
-    /// Rewraps node data encryption key.
+    ///
+    /// Rewraps node data encryption key and changes node parent id.
+    ///
+    /// Destination is new node cipher.
     pub async fn move_node(
         &self,
         node: &Node,
         destination: Uuid,
     ) -> anyhow::Result<()> {
-        let node_cipher = self.get_cipher(node.id).await?;
-        let destination_node_cipher =
-            self.get_cipher(destination).await?;
+        let old_parent =
+            node.parent_id.context("Cannot move root node.")?;
 
-        let new_name = node
-            .sealed_name
-            // Open sealed name.
-            .open(node.id, &node_cipher)?
-            // And seal using new key.
-            .seal(destination, &destination_node_cipher);
+        let old_parent_cipher = self.get_cipher(old_parent).await?;
+        let destination_cipher = self.get_cipher(destination).await?;
 
+        // Open sealed key.
+        // And reseal using new key.
         let new_key = node
             .sealed_key
-            // Open sealed key.
-            .open(node.id, &node_cipher)?
-            // And seal using new key.
-            .seal(destination, &destination_node_cipher);
+            .open(node.id, &old_parent_cipher)?
+            .seal(node.id, &destination_cipher);
 
         let r = MoveNodeRequest {
             node_id: node.id,
             new_parent: destination,
-            new_name,
             new_key,
         };
 
         self.post::<_, ()>("nodes/move", &r).await?;
+        // TODO OR SYNC
+
         info!("Moved node.");
         Ok(())
     }
 
-    /// Delete node.
-    pub async fn delete_node(
-        &self,
-        root: Uuid,
-    ) -> anyhow::Result<()> {
-        info!("Deleting [{root}]");
+    /// Trash node.
+    pub async fn trash_node(&self, node: Uuid) -> anyhow::Result<()> {
+        debug!("Trashing [{node}]");
         self.post::<_, ()>(
-            "nodes/delete",
-            &DeleteNodeRequest { root },
+            "nodes/trash",
+            &TrashNodeRequest {
+                nodes: bounded_vec![node],
+            },
         )
         .await?;
-        info!("Deleted [{root}]");
+        self.or_sync(node, self.database.trash_nodes(vec![node]))
+            .await;
+        info!("Trashed [{node}]");
         Ok(())
     }
 
-    pub async fn delete_many(
+    /// Trash node.
+    pub async fn trash_nodes(
         &self,
-        nodes: Vec<Uuid>,
+        nodes: bounded_vec::BoundedVec<Uuid, NODES_BATCH>,
     ) -> anyhow::Result<()> {
-        // Call delete repeadetly...
+        debug!("Trashing multiple nodes.");
+        let r = TrashNodeRequest { nodes };
+        self.post::<_, ()>("nodes/trash", &r).await?;
+        let nodes = r.nodes.as_slice();
+        self.or_sync_multiple(
+            nodes,
+            self.database.trash_nodes(nodes.to_vec()),
+        )
+        .await;
+        info!("Trashed multiple nodes.");
         Ok(())
+    }
+
+    /// Permanently delete node.
+    pub async fn delete_node(
+        &self,
+        node: Uuid,
+    ) -> anyhow::Result<()> {
+        debug!("Deleting [{node}]");
+        self.post::<_, ()>(
+            "nodes/delete",
+            &DeleteNodeRequest {
+                nodes: bounded_vec![node],
+            },
+        )
+        .await?;
+        self.or_sync(node, self.database.delete_nodes(vec![node]))
+            .await;
+        info!("Deleted [{node}]");
+        Ok(())
+    }
+
+    /// Permanently delete nodes.
+    ///
+    /// This may take substantially more time as the server waits for objects to be actually deleted.
+    pub async fn delete_nodes(
+        &self,
+        nodes: impl IntoIterator<Item: Borrow<Uuid>>,
+    ) -> anyhow::Result<()> {
+        debug!("Deleting multiple nodes.");
+        let mut nodes = nodes.into_iter().map(|n| *n.borrow());
+        loop {
+            let chunk: Vec<Uuid> =
+                nodes.by_ref().take(NODES_BATCH).collect();
+            if chunk.is_empty() {
+                return Ok(());
+            }
+
+            debug!("Deleting batch of {} nodes.", chunk.len());
+
+            let r = DeleteNodeRequest {
+                nodes: BoundedVec::try_from_vec(chunk)?,
+            };
+            self.post::<_, ()>("nodes/delete", &r).await?;
+
+            let nodes = r.nodes.as_slice();
+            info!("Deleting batch of {} nodes.", nodes.len());
+
+            self.or_sync_multiple(
+                &nodes,
+                self.database.delete_nodes(nodes.to_vec()),
+            )
+            .await;
+        }
     }
 
     /// Rename node.
@@ -155,33 +239,51 @@ impl CloudClient {
         &self,
         node: Uuid,
         new_name: FileName<PlainText>,
-    ) -> anyhow::Result<RenameNodeResponse> {
+    ) -> anyhow::Result<()> {
+        debug!("Renaming node.");
         let key = self.get_key(node).await?;
         let name_hash = new_name.hash(key.as_bytes());
         let new_name = new_name.seal(node, &key.cipher());
-        self.post::<_, _>(
-            "nodes/rename",
-            &RenameNodeRequest {
-                node,
-                new_name,
-                name_hash,
-            },
+        let () = self
+            .post(
+                "nodes/rename",
+                &RenameNodeRequest {
+                    node,
+                    new_name: new_name.clone(),
+                    name_hash,
+                },
+            )
+            .await?;
+        self.or_sync(
+            node,
+            self.database.rename_node(node, new_name, name_hash),
         )
-        .await
+        .await;
+        Ok(())
     }
 
     /// List directory.
+    #[must_use]
     pub async fn list_dir(
         &self,
         root: Uuid,
     ) -> anyhow::Result<ListDirResponse> {
-        self.post("nodes/list_dir", &ListDirRequest { root }).await
+        debug!("Listing dir.");
+        let r = self
+            .post("nodes/list_dir", &ListDirRequest { root })
+            .await?;
+        // TODO Update nodes in db.
+
+        Ok(r)
     }
 
     /// Helper to list root directory.
+    #[must_use]
     pub async fn list_root_dir(
         &self,
     ) -> anyhow::Result<ListDirResponse> {
-        self.list_dir(self.root_node_id).await
+        let r = self.list_dir(self.root_node_id).await?;
+        // TODO Update nodes in db.
+        Ok(r)
     }
 }
