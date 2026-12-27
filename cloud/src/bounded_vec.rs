@@ -5,7 +5,6 @@ use serde::{
 use std::fmt;
 use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};
-use uuid::Uuid;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExceededMaxCapacity(pub usize);
@@ -130,4 +129,18 @@ where
         deserializer
             .deserialize_seq(BoundedVecVisitor::<T, MAX>(PhantomData))
     }
+}
+
+impl<T, const MAX: usize> BoundedVec<T, MAX> {
+    pub fn from_array<const N: usize>(array: [T; N]) -> Self {
+        const { assert!(N <= MAX, "too many items for BoundedVec") };
+        Self(Vec::from(array))
+    }
+}
+
+#[macro_export]
+macro_rules! bounded_vec {
+    ($($item:expr),* $(,)?) => {
+        $crate::bounded_vec::BoundedVec::from_array([$($item),*])
+    };
 }

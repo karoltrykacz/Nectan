@@ -1,15 +1,25 @@
-use std::sync::Arc;
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
-use cloud_client::{client::CloudClient, password::Password};
+use anyhow::Context;
+use cloud_client::{
+    client::CloudClient, mount::fuse::Filesystem, password::Password,
+};
 use email_address::EmailAddress;
-use tracing::info;
+use tracing::{error, info, level_filters::LevelFilter};
+use tracing_subscriber::{
+    filter::Targets, layer::SubscriberExt, util::SubscriberInitExt,
+};
+use uuid::Uuid;
 
 async fn load_client() -> CloudClient {
-    if let Some(client) = CloudClient::new() {
+    if let Ok(client) = CloudClient::new() {
         info!("Loaded client.");
         return client;
     } else {
-        info!("Registering new client.");
+        info!("Registering.");
         let email = EmailAddress::new_unchecked("nectan@nectan.co");
         let password = "Hujek123123123@";
         let password = Password::new(password).unwrap();
@@ -21,20 +31,100 @@ async fn load_client() -> CloudClient {
             tx,
         )
         .await
-        .unwrap();
+        .expect("Failed to register");
         CloudClient::new().unwrap()
     }
 }
 
+fn cleanup_stale_mount(path: &std::path::Path) -> anyhow::Result<()> {
+    let Err(error) = std::fs::metadata(path) else {
+        return Ok(());
+    };
+    if error.raw_os_error() != Some(libc::ENOTCONN) {
+        return Ok(());
+    }
+
+    info!("Removing disconnected mount at {}", path.display());
+    let status = std::process::Command::new("fusermount3")
+        .arg("-u")
+        .arg(path)
+        .status()
+        .context("Failed to run fusermount3")?;
+    if !status.success() {
+        anyhow::bail!("Failed to remove stale mount: {status}");
+    }
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt().without_time().init();
+    // tracing_subscriber::fmt()
+    //     .without_time()
+    //     .with_max_level(LevelFilter::DEBUG)
+    //     .init();
+    tracing_subscriber::registry()
+        .with(tracing_subscriber::fmt::layer().without_time())
+        .with(
+            Targets::new()
+                .with_target("cloud_client", LevelFilter::DEBUG),
+        )
+        .init();
+
+    // CloudClient::purge_data_and_config();
+
     let client = load_client().await;
     let client = Arc::new(client);
 
     CloudClient::authorize(client.clone()).await?;
+    client.clone().sync().await?;
 
-    client.sync().await?;
+    // client.sync_all().await?;
+
+    let all_nodes = client.database.get_all_nodes().await?;
+    println!("ALL LOCAL NODES LEN {}", all_nodes.len());
+
+    // let r = client.list_root_dir().await?;
+    // let ids: Vec<Uuid> = r.children.iter().map(|n| n.id).collect();
+    // client.delete_nodes(&ids).await?;
+
+    let mountpoint = PathBuf::from("media/karol/nectan");
+    let _ = std::fs::create_dir_all(&mountpoint);
+    cleanup_stale_mount(&mountpoint)?;
+
+    let path = PathBuf::from(
+        "/home/karol/Music/MP3/Disc 1 - 808s & Heartbreak/01 - Say You Will.mp3",
+    );
+    let filename = path.file_name().unwrap().to_str().unwrap();
+    info!("Uploding {filename}");
+    tokio::spawn(client.clone().run_upload_worker());
+    // client.shedule_upload(client.root_node_id, path).await?;
+
+    let filesystem = Filesystem::new(client.clone());
+    let session = filesystem.mount(&mountpoint)?;
+    info!("Mounted at {}", mountpoint.display());
+
+    let mut terminate = tokio::signal::unix::signal(
+        tokio::signal::unix::SignalKind::terminate(),
+    )?;
+    tokio::select! {
+        result = tokio::signal::ctrl_c() => result?,
+        _ = terminate.recv() => {},
+    }
+
+    drop(session);
+    info!("Unmounted {}", mountpoint.display());
+
+    // let holidays = client
+    //     .create_dir(client.root_node_id, "Holidays")
+    //     .await
+    //     .context("Failed to create directory.")?;
+    //
+    // let holidays = client
+    //     .create_dir(client.root_node_id, "Holidays")
+    //     .await
+    //     .context("Failed to create directory.")?;
+
+    info!("All good.");
 
     Ok(())
 }

@@ -7,14 +7,15 @@ use crate::{
         user::{RegisterUserPayload, RegisterUserRequest},
     },
     client::{CloudClient, NECTAN_URL},
-    crypto::{SALT_LEN, SEALED_KEY_LEN, seal},
+    crypto::{PlainKey, SALT_LEN, SEALED_KEY_LEN, seal},
+    filename::{FileName, PlainText},
     password::Password,
     region::Region,
 };
-use anyhow::bail;
+use anyhow::{Context, bail};
 use argon2::Argon2;
 use blake3::KEY_LEN;
-use chacha20poly1305::{ChaCha20Poly1305, KeyInit};
+use chacha20poly1305::{ChaCha20Poly1305, Key, KeyInit};
 use ed25519_dalek::Signer;
 use email_address::EmailAddress;
 use http::StatusCode;
@@ -63,7 +64,7 @@ impl CloudClient {
         rng.fill_bytes(&mut salt);
 
         // Derive master key encryption key.
-        // Aka the key that will wrap client's master key so it can be sent to servers.
+        // This key wraps client's master key as is root node data key.
         let mut master_encryption_key = [0u8; KEY_LEN];
         CloudClient::account_argon2_params().hash_password_into(
             password.get().as_bytes(),
@@ -82,13 +83,31 @@ impl CloudClient {
 
         let client = reqwest::Client::new();
 
+        let r =
+            client.post(format!("{NECTAN_URL}/nonce")).send().await?;
+
+        let server_nonce =
+            postcard::from_bytes::<ServerNonce>(&r.bytes().await?)?;
+
+        // Prepare root node.
+        let root_node_id = server_nonce.nonce;
+        let root_node_key =
+            crate::crypto::Key::<PlainKey>::generate();
+        let root_name = FileName::<PlainText>::new("root")
+            .unwrap()
+            .seal(root_node_id, &cipher);
+        let root_node_key = root_node_key.seal(root_node_id, &cipher);
         let user_id = master_key.verifying_key();
+
         let p = RegisterUserPayload {
             user_id,
             email,
             sealed_master_key,
             salt,
             region,
+            root_node_key,
+            server_nonce,
+            root_name,
         };
         let p = RegisterUserRequest::new(&master_key, p);
         let body = postcard::to_allocvec(&p).unwrap();
@@ -110,16 +129,16 @@ impl CloudClient {
         let _ = sent.send(());
 
         let url = format!(
-            "{NECTAN_URL}/poll_registered?session_id={session_id}"
+            "{NECTAN_URL}/register/poll?session_id={session_id}"
         );
 
-        let r = loop {
-            let res = client.get(&url).send().await?;
+        loop {
+            let res = client.post(&url).send().await?;
 
             match res.status() {
                 StatusCode::OK => {
                     info!("Registered");
-                    break res;
+                    break;
                 }
                 StatusCode::REQUEST_TIMEOUT => {
                     tracing::info!("Poll timeout, retrying...");
@@ -127,10 +146,7 @@ impl CloudClient {
                 }
                 code => bail!(code),
             }
-        };
-
-        let root_node_id: Uuid =
-            postcard::from_bytes(&r.bytes().await?)?;
+        }
 
         CloudClient::persist_data(
             &master_key,
@@ -155,7 +171,11 @@ impl CloudClient {
         let url = self.url.join("authorize").unwrap();
         info!("Authorizing client. [{url}].");
 
-        let nonce = self.obtain_nonce().await?;
+        let nonce = self
+            .obtain_nonce()
+            .await
+            .context("Failed to obtain server nonce.")?;
+
         let user_id = self.user_id;
         let sig =
             self.master_key.sign(&postcard::to_allocvec(&nonce)?);
@@ -165,10 +185,11 @@ impl CloudClient {
             nonce,
             sig,
         };
+
         let r_body = postcard::to_allocvec(&r).unwrap();
         let r = self
             .client
-            .get(url)
+            .post(url)
             .body(r_body)
             .send()
             .await?
@@ -198,37 +219,19 @@ impl CloudClient {
         Ok(())
     }
 
-    /// Get random number from server.
-    async fn obtain_nonce(&self) -> anyhow::Result<ServerNonce> {
-        trace!("Obtaining server nonce.");
-        let r = self
+    /// Get random number from server with keyed hash.
+    pub async fn obtain_nonce(&self) -> anyhow::Result<ServerNonce> {
+        let bytes = self
             .client
-            .get(format!("{NECTAN_URL}/nonce"))
-            .send()
-            .await?;
-        let nonce =
-            postcard::from_bytes::<ServerNonce>(&r.bytes().await?)?;
-        trace!("Obtained server nonce {nonce:#?}.");
-        Ok(nonce)
-    }
-
-    pub async fn prepare_id(
-        &self,
-    ) -> anyhow::Result<PrepareIdResponse> {
-        debug!("Preparing id");
-        let bearer = self.bearer().await?;
-        let r = self
-            .client
-            .post(format!("{NECTAN_URL}/prepare_id"))
-            .bearer_auth(bearer)
+            .post(self.url.join("nonce").unwrap())
             .send()
             .await?
             .error_for_status()?
             .bytes()
             .await?;
-        let r = postcard::from_bytes::<PrepareIdResponse>(&r)?;
-        debug!("Id prepared");
-        Ok(r)
+        let nonce = postcard::from_bytes(&bytes)?;
+        debug!("Server nonce {nonce:#?}.");
+        Ok(nonce)
     }
 
     /// Argon2 params for links.
@@ -245,7 +248,7 @@ impl CloudClient {
     /// Argon2 params for master key.
     pub fn account_argon2_params() -> Argon2<'static> {
         let params =
-            argon2::Params::new(256 * 1024, 3, 1, Some(32)).unwrap();
+            argon2::Params::new(64 * 1024, 3, 1, Some(32)).unwrap();
         argon2::Argon2::new(
             argon2::Algorithm::Argon2id,
             argon2::Version::V0x13,

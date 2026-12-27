@@ -1,10 +1,5 @@
-//! Cached nodes.
-//! Needed for delta fetch.
-//! Starred and frecent nodes are not stored in local db.
-//!
-//! If not synced in 30 days - pulls full rescan.
-
 mod nodes;
+mod sync;
 mod transfers;
 
 use crate::{
@@ -20,12 +15,14 @@ use rusqlite::{
         FromSql, FromSqlError, FromSqlResult, ToSqlOutput, ValueRef,
     },
 };
+use std::path::Path;
 use std::{
+    ffi::OsString,
     path::PathBuf,
     sync::{Arc, Mutex},
     time::Instant,
 };
-use tracing::info;
+use tracing::{info, warn};
 use uuid::Uuid;
 
 pub const TOMBSTONE_TTL: Duration = chrono::Duration::days(30);
@@ -36,7 +33,7 @@ pub struct Database {
 }
 
 impl Database {
-    pub(crate) fn open() -> anyhow::Result<Self> {
+    pub fn open() -> anyhow::Result<Self> {
         let _ = std::fs::create_dir_all(Database::parent_dir());
         let path = Database::db_dir();
         let conn = Arc::new(Mutex::new(Connection::open(path)?));
@@ -78,50 +75,12 @@ impl Database {
         dirs::data_dir().unwrap().join("nectan")
     }
 
-    fn create_nodes_table(
-        conn: &rusqlite::Connection,
-    ) -> anyhow::Result<()> {
-        conn.execute_batch("
-                CREATE TABLE IF NOT EXISTS nodes (
-                    id                  BLOB            PRIMARY KEY CHECK (octet_length(id) = 16),
-                    parent_id           BLOB            REFERENCES nodes(id),
-                    node_type           SMALLINT        NOT NULL CHECK (node_type IN (0, 1)),
-                    epoch               SMALLINT        NOT NULL DEFAULT 0,
-                    sealed_key          BLOB            NOT NULL CHECK (octet_length(sealed_key) = 60),
-                    owner               BLOB            NOT NULL CHECK (octet_length(owner) = 32),
-                    name_hash           BLOB            NOT NULL CHECK (octet_length(name_hash) = 32),
-                    sealed_name         BLOB            NOT NULL,
-                    size                BIGINT          NOT NULL,
-                    UNIQUE (id, owner),
-                    CHECK (parent_id IS DISTINCT FROM id)
-                );
-            ")?;
-        Ok(())
-    }
-
-    // pub fn ensure_unique_name(
-    //     &self,
-    // ) -> anyhow::Result<FileName<PlainText>> {
-    //     Ok(())
-    // }
-
-    pub fn purge_tables(&self) -> anyhow::Result<()> {
-        let conn = self.conn.lock().unwrap();
-        conn.execute_batch(
-            "
-                DROP TABLE IF EXISTS nodes;
-                DROP TABLE IF EXISTS app_data;
-            ",
-        )?;
-        info!("Purged all tables!");
-        Ok(())
-    }
-
-    fn create_tables(&self) -> anyhow::Result<()> {
+    pub fn create_tables(&self) -> anyhow::Result<()> {
         info!("Creating tables.");
+
         let conn = self.conn.lock().unwrap();
 
-        Database::create_nodes_table(&conn)?;
+        Database::create_nodes_tables(&conn)?;
 
         Database::create_transfers_tables(&conn)?;
 
@@ -135,6 +94,27 @@ impl Database {
                 "
                 )?;
         info!("Created tables.");
+        Ok(())
+    }
+
+    fn drop_tables(&self) -> anyhow::Result<()> {
+        warn!("Dropping tables.");
+        let conn = self.conn.lock().unwrap();
+
+        Database::drop_nodes_tables(&conn)?;
+
+        Ok(())
+    }
+
+    pub fn purge_tables(&self) -> anyhow::Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute_batch(
+            "
+                DROP TABLE IF EXISTS nodes;
+                DROP TABLE IF EXISTS app_data;
+            ",
+        )?;
+        info!("Purged all tables!");
         Ok(())
     }
 
@@ -176,13 +156,17 @@ impl Database {
 
         tx.execute_batch("DROP TABLE IF EXISTS nodes")?;
 
-        Database::create_nodes_table(&*tx)?;
+        Database::create_nodes_tables(&*tx)?;
+
+        // If node parent id references deleted node, sql fails.
+        // To prevent this situation, we defer the check to the end of transaction.
+        tx.execute_batch("PRAGMA defer_foreign_keys = ON")?;
 
         {
             let mut stmt = tx.prepare(
                 "
-                INSERT INTO nodes (id, parent_id, node_type, epoch, sealed_key, owner, sealed_name, size)
-                SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8"
+                INSERT INTO nodes (id, parent_id, node_type, epoch, sealed_key, owner, sealed_name, size, name_hash)
+                SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9"
             )?;
 
             for n in nodes {
@@ -195,6 +179,7 @@ impl Database {
                     n.owner.as_bytes(),
                     n.sealed_name,
                     n.size as i64,
+                    n.name_hash.as_bytes()
                 ])?;
             }
         }
@@ -202,18 +187,6 @@ impl Database {
         let e = s.elapsed();
         info!("Inserted all nodes [{e:?}].");
 
-        Ok(())
-    }
-
-    pub fn insert_node(&self, n: &Node) -> anyhow::Result<()> {
-        Ok(())
-    }
-
-    pub fn rename_node(&self) -> anyhow::Result<()> {
-        Ok(())
-    }
-
-    pub fn move_node(&self) -> anyhow::Result<()> {
         Ok(())
     }
 
@@ -230,14 +203,24 @@ impl Database {
                 .into_iter()
                 .map(Node::try_from)
                 .collect::<Result<Vec<Node>, _>>()?;
-            info!(
-                "Retrieved {} dirs in {:?}.",
-                nodes.len(),
-                s.elapsed()
-            );
             Ok(nodes)
         })
         .await
+    }
+
+    async fn with_mut_conn<T, F>(&self, f: F) -> anyhow::Result<T>
+    where
+        F: FnOnce(&mut Connection) -> rusqlite::Result<T>
+            + Send
+            + 'static,
+        T: Send + 'static,
+    {
+        let conn = self.conn.clone();
+        Ok(tokio::task::spawn_blocking(move || {
+            f(&mut conn.lock().unwrap())
+        })
+        .await?
+        .context("Database failure.")?)
     }
 
     async fn with_conn<T, F>(&self, f: F) -> anyhow::Result<T>
@@ -337,36 +320,64 @@ impl TryFrom<NodeRow> for Node {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    // use super::*;
-    // use chrono::{TimeZone, Utc};
-    //
-    // fn db() -> Database {
-    //     Database::open_mem().unwrap()
-    // }
+#[derive(Debug, Clone)]
+pub struct DbPath(pub PathBuf);
 
-    // #[test]
-    // fn last_synced_is_none_initially() {
-    //     assert_eq!(db().get_last_synced(), None);
-    // }
-    //
-    // #[test]
-    // fn set_then_get_roundtrip() {
-    //     let db = db();
-    //     let t =
-    //         Utc.with_ymd_and_hms(2026, 12, 16, 10, 30, 0).unwrap();
-    //     db.set_last_synced(t).unwrap();
-    //     assert_eq!(db.get_last_synced(), Some(t));
-    // }
-    //
-    // #[test]
-    // fn set_overwrites_previous_value() {
-    //     let db = db();
-    //     let t1 = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
-    //     let t2 = Utc.with_ymd_and_hms(2026, 6, 1, 0, 0, 0).unwrap();
-    //     db.set_last_synced(t1).unwrap();
-    //     db.set_last_synced(t2).unwrap();
-    //     assert_eq!(db.get_last_synced(), Some(t2));
-    // }
+#[cfg(unix)]
+fn path_to_bytes(p: &Path) -> Vec<u8> {
+    use std::os::unix::ffi::OsStrExt;
+    p.as_os_str().as_bytes().to_vec()
+}
+#[cfg(unix)]
+fn path_from_bytes(b: Vec<u8>) -> PathBuf {
+    use std::os::unix::ffi::OsStringExt;
+    PathBuf::from(std::ffi::OsString::from_vec(b))
+}
+
+#[cfg(windows)]
+fn path_to_bytes(p: &Path) -> Vec<u8> {
+    use std::os::windows::ffi::OsStrExt;
+    p.as_os_str()
+        .encode_wide()
+        .flat_map(|u| u.to_le_bytes())
+        .collect()
+}
+#[cfg(windows)]
+fn path_from_bytes(b: Vec<u8>) -> PathBuf {
+    use std::os::windows::ffi::OsStringExt;
+    let wide: Vec<u16> = b
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .collect();
+    PathBuf::from(std::ffi::OsString::from_wide(&wide))
+}
+
+impl ToSql for DbPath {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+        Ok(path_to_bytes(&self.0).into())
+    }
+}
+
+impl FromSql for DbPath {
+    fn column_result(v: ValueRef<'_>) -> FromSqlResult<Self> {
+        Ok(DbPath(path_from_bytes(v.as_blob()?.to_vec())))
+    }
+}
+
+impl From<PathBuf> for DbPath {
+    fn from(p: PathBuf) -> Self {
+        DbPath(p)
+    }
+}
+
+impl From<DbPath> for PathBuf {
+    fn from(p: DbPath) -> Self {
+        p.0
+    }
+}
+
+impl AsRef<Path> for DbPath {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
 }

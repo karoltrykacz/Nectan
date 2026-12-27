@@ -1,5 +1,3 @@
-//! Flexible Content Adressed Storage.
-
 use crate::client::CloudClient;
 use std::{any, path::PathBuf};
 use tokio::fs::{self, File, OpenOptions};
@@ -36,7 +34,7 @@ impl CloudClient {
 
     /// Creates storage directory.
     pub fn ensure_storage_exists() {
-        std::fs::create_dir_all(Self::storage_dir());
+        let _ = std::fs::create_dir_all(Self::storage_dir());
     }
 
     pub fn set_storage_config(

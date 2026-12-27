@@ -1,4 +1,3 @@
-
 use crate::api::NECTAN_URL;
 use crate::{
     api::stars::{ListStarredResponse, StarNodeRequest},

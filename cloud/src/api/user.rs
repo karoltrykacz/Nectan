@@ -1,7 +1,9 @@
 //! User operations.
 
 use crate::{
-    crypto::{SALT_LEN, SEALED_KEY_LEN},
+    api::authentication::ServerNonce,
+    crypto::{Key, SALT_LEN, SEALED_KEY_LEN, SealedKey},
+    filename::{FileName, SealedName},
     region::Region,
 };
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
@@ -19,6 +21,9 @@ pub struct RegisterUserPayload {
     pub salt: [u8; SALT_LEN],
     /// Preffered region of client.
     pub region: Region,
+    pub server_nonce: ServerNonce,
+    pub root_node_key: Key<SealedKey>,
+    pub root_name: FileName<SealedName>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

@@ -1,13 +1,11 @@
 //! Key Management Service
 
 use crate::api::Node;
+use crate::api::nodes::FetchPathRequest;
+use crate::client::{CloudClient, NECTAN_URL};
 use crate::crypto::{Key, PlainKey};
-use crate::{
-    api::node_operations::FetchPathRequest,
-    client::{CloudClient, NECTAN_URL},
-};
-use chacha20poly1305::ChaCha20Poly1305;
-use tracing::{error, warn};
+use chacha20poly1305::{ChaCha20Poly1305, KeyInit};
+use tracing::{debug, error, trace, warn};
 use uuid::Uuid;
 
 #[derive(Debug, thiserror::Error)]
@@ -21,17 +19,16 @@ pub enum KmsError {
 }
 
 impl CloudClient {
-    /// # Returns
     /// Returns data encryption key of node.
     pub(crate) async fn get_cipher(
         &self,
         node: Uuid,
     ) -> Result<ChaCha20Poly1305, KmsError> {
-        // Found path - try it...
         if let Some(path) =
             self.database.get_path(node).await.ok().flatten()
             && let Some(cipher) = self.drill_path(path)
         {
+            debug!("[KMS] Database path hit.");
             return Ok(cipher);
         }
 
@@ -50,6 +47,32 @@ impl CloudClient {
         self.drill_path(path).ok_or(KmsError::KeyCorrupted)
     }
 
+    pub(crate) fn get_version_key(
+        &self,
+        node_key: &Key<PlainKey>,
+        node_id: Uuid,
+        version_id: Uuid,
+    ) -> [u8; 32] {
+        let mut hasher = blake3::Hasher::new_derive_key(
+            "nectan-version-encryption-v1",
+        );
+        hasher.update(node_key.as_bytes());
+        hasher.update(node_id.as_bytes());
+        hasher.update(version_id.as_bytes());
+        *hasher.finalize().as_bytes()
+    }
+
+    pub(crate) fn get_version_cipher(
+        &self,
+        node_key: &Key<PlainKey>,
+        node_id: Uuid,
+        version_id: Uuid,
+    ) -> ChaCha20Poly1305 {
+        let version_key =
+            self.get_version_key(node_key, node_id, version_id);
+        ChaCha20Poly1305::new((&version_key).into())
+    }
+
     /// Returns the plain data encryption key of the node.
     pub(crate) async fn get_key(
         &self,
@@ -59,6 +82,7 @@ impl CloudClient {
             self.database.get_path(node).await.ok().flatten()
             && let Some(key) = self.drill_key(path)
         {
+            debug!("[KMS] Database path hit.");
             return Ok(key);
         }
 
@@ -94,6 +118,7 @@ impl CloudClient {
             self.database.get_path(node).await.ok().flatten()
             && let Some(cipher) = self.drill_path(path)
         {
+            debug!("[KMS] Database path hit.");
             return Ok(cipher);
         }
 
@@ -116,12 +141,18 @@ impl CloudClient {
     ) -> Option<ChaCha20Poly1305> {
         let mut cipher = self.root_cipher().clone();
         for node in path {
-            let key = node.sealed_key.open(node.id, &cipher).ok()?;
+            let Ok(key) = node.sealed_key.open(node.id, &cipher)
+            else {
+                error!("Failed to drill path.");
+                return None;
+            };
             cipher = key.cipher();
         }
+        trace!("Drilled path.");
         Some(cipher)
     }
 
+    /// Fetch path to node.
     pub async fn fetch_path(
         &self,
         node: Uuid,
@@ -143,6 +174,9 @@ impl CloudClient {
 
         let bytes = resp.error_for_status()?.bytes().await?;
         let path: Vec<Node> = postcard::from_bytes(&bytes)?;
+
+        let _ = self.database.insert_nodes(path.clone()).await;
+
         Ok(Some(path))
     }
 }

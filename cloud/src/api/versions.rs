@@ -1,4 +1,3 @@
-use crate::crypto::SealedHash;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -7,7 +6,8 @@ use uuid::Uuid;
 pub struct NodeVersion {
     pub version_id: Uuid,
     pub node_id: Uuid,
-    pub sealed_hash: SealedHash,
+    /// Keyed hash of plaintext data.
+    pub hash: blake3::Hash,
     pub size: i64,
     pub created_at: DateTime<Utc>,
 }

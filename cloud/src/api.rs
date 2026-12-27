@@ -4,7 +4,7 @@ pub mod common;
 pub mod events;
 pub mod frecent;
 pub mod links;
-pub mod node_operations;
+pub mod nodes;
 pub mod stars;
 pub mod uploads;
 pub mod user;
@@ -45,8 +45,15 @@ impl fmt::Debug for Node {
             .field("id", &self.id)
             .field("parent_id", &self.parent_id)
             .field("node_type", &self.node_type)
-            .field("sealed_key", &"<sealed-key>")
+            .field(
+                "sealed_key",
+                &URL_SAFE_NO_PAD.encode(self.sealed_key.as_bytes()),
+            )
             .field("sealed_name", &self.sealed_name)
+            .field("name_hash", &self.name_hash)
+            .field("deleted_at", &self.deleted_at)
+            .field("epoch", &self.epoch)
+            .field("size", &self.size)
             .field(
                 "owner",
                 &URL_SAFE_NO_PAD.encode(self.owner.as_bytes()),
@@ -80,7 +87,7 @@ pub struct ListDirRequest {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct EpochsModel {
-    pub inner: BoundedVec<(Uuid, i16), 500_000>,
+    pub inner: BoundedVec<(Uuid, i32), 500_000>,
 }
 
 impl EpochsModel {
@@ -93,7 +100,7 @@ impl EpochsModel {
     pub fn from_nodes<'a>(
         nodes: impl IntoIterator<Item = &'a Node>,
     ) -> Result<Self, ExceededMaxCapacity> {
-        let vec: Vec<(Uuid, i16)> =
+        let vec: Vec<(Uuid, i32)> =
             nodes.into_iter().map(|n| (n.id, 0)).collect();
 
         Ok(Self {
@@ -102,9 +109,9 @@ impl EpochsModel {
     }
 
     pub fn from_dirs<'a>(
-        dirs: impl IntoIterator<Item = (&'a Node, i16)>,
+        dirs: impl IntoIterator<Item = (&'a Node, i32)>,
     ) -> Result<Self, ExceededMaxCapacity> {
-        let vec: Vec<(Uuid, i16)> = dirs
+        let vec: Vec<(Uuid, i32)> = dirs
             .into_iter()
             .filter(|(n, _)| n.node_type == NodeType::Directory)
             .map(|(n, epoch)| (n.id, epoch))
@@ -120,11 +127,6 @@ impl EpochsModel {
 pub struct ListDirResponse {
     pub root: Node,
     pub children: Vec<Node>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct DeleteNodeRequest {
-    pub root: Uuid,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

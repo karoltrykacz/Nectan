@@ -8,11 +8,11 @@ default-run = "client"
 
 [dependencies]
 anyhow = "1.0.105"
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
 uuid = { version = "1.29.3", features = ["serde", "v4", "v7"] }
 rand = "0.10.3"
 reqwest = { version = "0.13.5", features = ["form", "gzip", "json", "query", "stream"] }
 ed25519-dalek = { version = "3.0.0", features = ["alloc", "rand_core", "serde", "signature"] }
-tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
 chrono = { version = "0.4.45", features = ["serde"] }
 thiserror = "2.0.21"
 base64 = "0.23.1"
@@ -38,6 +38,7 @@ fuser = { version = "0.20.0", optional = true, features = ["async-trait", "tokio
 libc = {version = "0.2.191", optional = true}
 tokio-tungstenite = { version = "0.30.0", optional = true, features = ["rustls-tls-webpki-roots"] }
 serde_bytes = "0.11.19"
+tempfile = "3.27.0"
 
 [features]
 default = ["client-linux"]
@@ -49,8 +50,3 @@ client-windows = ["dep:tokio-tungstenite","dep:rusqlite"]
 [[bin]]
 name = "client"
 path = "src/bin/client.rs"
-
-
-
-
-

@@ -343,6 +343,14 @@ impl ToSql for FileName<SealedName> {
     }
 }
 
+impl FromSql for FileName<PlainText> {
+    fn column_result(v: ValueRef<'_>) -> FromSqlResult<Self> {
+        let s = v.as_str()?;
+        FileName::<PlainText>::new(s.to_owned())
+            .map_err(|e| FromSqlError::Other(Box::new(e)))
+    }
+}
+
 impl FromSql for FileName<SealedName> {
     fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
         let b = value.as_blob()?;

@@ -1,10 +1,11 @@
 use crate::api::{Node, events::LiveEvent};
+use anyhow::Context;
 use futures::{SinkExt, StreamExt};
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use tokio::sync::broadcast;
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 use {
     tokio::time::{self, MissedTickBehavior},
     tokio_tungstenite::{
@@ -27,7 +28,7 @@ impl LiveEvents {
     pub fn new(
         base_url: &Url,
     ) -> (Self, broadcast::Receiver<LiveEvent>) {
-        let mut url = base_url.join("live_events").unwrap();
+        let mut url = base_url.join("events").unwrap();
         let scheme =
             if url.scheme() == "https" { "wss" } else { "ws" };
         url.set_scheme(scheme).unwrap();
@@ -52,8 +53,8 @@ impl LiveEvents {
             let mut backoff = MIN_BACKOFF;
             loop {
                 match run_once(&url, &tx, &mut backoff).await {
-                    Ok(reason) => {
-                        warn!(%reason, "Live events closed.")
+                    Ok(()) => {
+                        info!("Live events closed.")
                     }
                     Err(err) => {
                         error!(%url, error = %err, "Live events dropped.")
@@ -70,15 +71,17 @@ async fn run_once(
     url: &Url,
     tx: &broadcast::Sender<LiveEvent>,
     backoff: &mut Duration,
-) -> Result<&'static str, Box<dyn std::error::Error + Send + Sync>> {
-    info!("Connecting to events gateway.");
+) -> anyhow::Result<()> {
+    debug!("Connecting to events gateway.");
 
     let req = url.as_str().into_client_request()?;
     let (mut ws, _) =
         time::timeout(Duration::from_secs(10), connect_async(req))
-            .await??;
+            .await
+            .context("Failed to connect to events gateway.")??;
 
     info!(%url, "Connected to events gateway.");
+    // Auth here...
 
     let mut ping = time::interval(EVENTS_PING_INTERVAL);
 
@@ -95,15 +98,16 @@ async fn run_once(
         let _ = tx.send(ev);
     };
 
+    debug!("Listening for live events.");
     loop {
         tokio::select! {
             _ = ping.tick() => {
                 ws.send(Message::Ping(b"p".to_vec().into())).await?;
             }
             msg = ws.next() => match msg {
-                None => return Ok("stream ended"),
+                None => return Ok(()),
                 Some(Err(e)) => return Err(e.into()),
-                Some(Ok(Message::Close(_))) => return Ok("close frame received"),
+                Some(Ok(Message::Close(_))) => return Ok(()),
                 Some(Ok(Message::Ping(p))) => ws.send(Message::Pong(p)).await?,
                 Some(Ok(Message::Text(t))) => {
                     match serde_json::from_str::<LiveEvent>(t.as_str()) {

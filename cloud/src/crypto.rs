@@ -13,7 +13,6 @@ use rusqlite::{
     },
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use serde_with::{Bytes, serde_as};
 use std::marker::PhantomData;
 use uuid::Uuid;
 
@@ -27,9 +26,10 @@ pub const CHALLENGE_LEN: usize = 32;
 pub const SEALED_KEY_LEN: usize =
     CHACHA20_NONCE_LEN + CHACHA20_KEY_LEN + CHACHA20_TAG_LEN;
 
-const BLAKE3_LEN: usize = 32;
-pub const SEALED_BLAKE3_LEN: usize =
-    CHACHA20_NONCE_LEN + BLAKE3_LEN + CHACHA20_TAG_LEN;
+pub const BLAKE3_LEN: usize = 32;
+
+pub const CHUNK_LEN: u64 = 64 * 1024;
+pub const ENCRYPTED_CHUNK_LEN: u64 = CHUNK_LEN + 16;
 
 /// Seal data with random nonce.
 pub fn seal(
@@ -61,38 +61,6 @@ pub fn nonce_from_counter(counter: u64) -> Nonce {
     let mut b = [0u8; 12];
     b[..8].copy_from_slice(&counter.to_le_bytes());
     Nonce::from(b)
-}
-
-#[serde_as]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SealedHash(
-    #[serde_as(as = "Bytes")] pub [u8; SEALED_BLAKE3_LEN],
-);
-
-impl SealedHash {
-    pub fn open(
-        &self,
-        node_id: Uuid,
-        cipher: &ChaCha20Poly1305,
-    ) -> anyhow::Result<blake3::Hash> {
-        let pt = open(cipher, node_id.as_bytes(), &self.0)
-            .ok_or_else(|| {
-                anyhow::anyhow!("Failed to open sealed hash.")
-            })?;
-        let bytes: [u8; 32] = pt
-            .try_into()
-            .map_err(|_| anyhow::anyhow!("Bad hash length."))?;
-        Ok(blake3::Hash::from_bytes(bytes))
-    }
-}
-
-pub fn seal_blake3(
-    hash: blake3::Hash,
-    node_id: Uuid,
-    cipher: &ChaCha20Poly1305,
-) -> SealedHash {
-    let blob = seal(cipher, node_id.as_bytes(), hash.as_bytes());
-    SealedHash(blob.try_into().unwrap())
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -184,6 +152,12 @@ impl Key<PlainKey> {
     }
 }
 
+impl AsRef<[u8]> for Key<PlainKey> {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
 impl Key<SealedKey> {
     pub fn from_bytes(b: &[u8]) -> Result<Self, KeyError> {
         let arr: [u8; SEALED_KEY_LEN] = b
@@ -253,6 +227,14 @@ impl FromSql for Key<SealedKey> {
     }
 }
 
+impl FromSql for Key<PlainKey> {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        let b = value.as_blob()?;
+        Self::from_bytes(b)
+            .map_err(|e| FromSqlError::Other(Box::new(e)))
+    }
+}
+
 pub fn parse_ed_key(bytes: &[u8]) -> anyhow::Result<VerifyingKey> {
     let arr: [u8; 32] =
         bytes.try_into().context("Invalid length.")?;
@@ -267,4 +249,19 @@ pub fn key_from_b64(s: &str) -> anyhow::Result<VerifyingKey> {
     let bytes =
         URL_SAFE_NO_PAD.decode(s).context("Invalid base64")?;
     parse_ed_key(&bytes)
+}
+
+/// Returns length of data after encryption.
+pub fn encrypted_length(s: u64) -> u64 {
+    let chunks = s.div_ceil(CHUNK_LEN as u64);
+    let enc_len = s + chunks * CHACHA20_TAG_LEN as u64;
+    enc_len
+}
+
+/// Returns length of data after decryption.
+pub fn decrypted_length(s: u64) -> u64 {
+    let chunks =
+        s.div_ceil(CHUNK_LEN as u64 + CHACHA20_TAG_LEN as u64);
+    let total = s.saturating_sub(chunks * CHACHA20_TAG_LEN as u64);
+    total
 }

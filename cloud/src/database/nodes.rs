@@ -1,28 +1,14 @@
+use crate::{
+    api::{Node, NodeType},
+    database::{Database, NodeRow},
+    filename::{FileName, SealedName},
+};
+use anyhow::bail;
 use chrono::Utc;
 use ed25519_dalek::VerifyingKey;
 use rusqlite::{Connection, OptionalExtension, Row, params};
-use std::{
-    sync::{Arc, Mutex},
-    time::Instant,
-};
-use tracing::info;
+use tracing::{debug, error};
 use uuid::Uuid;
-
-use crate::{
-    api::{EpochsModel, Node, NodeType},
-    database::{Database, NodeRow},
-};
-
-#[derive(Debug)]
-pub enum Children {
-    Ok((Node, Vec<Node>)),
-    Forbidden,
-}
-
-pub struct Tree {
-    pub node: Node,
-    pub children: Vec<Node>,
-}
 
 macro_rules! node_cols {
     () => {
@@ -30,24 +16,28 @@ macro_rules! node_cols {
     };
 }
 
-impl Database {
-    async fn call<T, F>(&self, f: F) -> T
-    where
-        T: Send + 'static,
-        F: FnOnce(&mut Connection) -> T + Send + 'static,
-    {
-        let conn = Arc::clone(&self.conn);
-        tokio::task::spawn_blocking(move || {
-            let mut c = conn.lock().unwrap();
-            f(&mut c)
-        })
-        .await
-        .expect("Database task panicked.")
-    }
+macro_rules! on_conflict_update {
+    () => {
+        "
+        ON CONFLICT(id) DO UPDATE SET
+            parent_id = excluded.parent_id,
+            node_type = excluded.node_type,
+            sealed_key = excluded.sealed_key,
+            name_hash = excluded.name_hash,
+            sealed_name = excluded.sealed_name,
+            epoch = excluded.epoch,
+            size = excluded.size,
+            deleted_at = excluded.deleted_at
+        WHERE nodes.owner = excluded.owner
+        "
+    };
+}
 
-    pub async fn create_nodes_tables(&self) -> anyhow::Result<()> {
-        self.call(|c| {
-            c.execute_batch(
+impl Database {
+    pub fn create_nodes_tables(
+        conn: &Connection,
+    ) -> anyhow::Result<()> {
+        conn.execute_batch(
                 "CREATE TABLE IF NOT EXISTS nodes (
                     id           BLOB     PRIMARY KEY,
                     parent_id    BLOB     REFERENCES nodes(id),
@@ -64,241 +54,224 @@ impl Database {
                 );
                 CREATE INDEX IF NOT EXISTS nodes_owners ON nodes (owner);
                 CREATE INDEX IF NOT EXISTS parents ON nodes (parent_id);
+
                 CREATE UNIQUE INDEX IF NOT EXISTS nodes_unique_name
                     ON nodes (parent_id, name_hash) WHERE deleted_at IS NULL;
                 ",
             )?;
-            Ok(())
+        Ok(())
+    }
+
+    pub fn drop_nodes_tables(
+        conn: &Connection,
+    ) -> anyhow::Result<()> {
+        conn.execute_batch("DROP TABLE IF EXISTS nodes")?;
+        Ok(())
+    }
+
+    pub async fn get_node(
+        &self,
+        id: Uuid,
+    ) -> anyhow::Result<Option<Node>> {
+        self.with_conn(move |c| {
+            c.query_row(
+                concat!(
+                    "SELECT ",
+                    node_cols!(),
+                    " FROM nodes WHERE id = ?1"
+                ),
+                params![id],
+                NodeRow::from_row,
+            )
+            .optional()?
+            .map(Node::try_from)
+            .transpose()
+        })
+        .await
+    }
+    pub async fn get_node_type(
+        &self,
+        id: Uuid,
+    ) -> anyhow::Result<Option<NodeType>> {
+        self.with_conn(move |c| {
+            Ok(c.query_row(
+                "SELECT node_type FROM nodes WHERE id = ?1",
+                params![id],
+                |row| row.get(0),
+            )
+            .optional()?)
         })
         .await
     }
 
-    pub async fn list_for_owner(
+    pub async fn insert_node(
         &self,
-        owner: VerifyingKey,
-    ) -> anyhow::Result<Vec<Node>> {
-        self.call(move |c| {
-            let s = Instant::now();
-            let mut stmt = c.prepare(concat!(
-                "SELECT ",
+        node: &Node,
+    ) -> anyhow::Result<Option<Node>> {
+        let node = node.to_owned();
+        self.with_conn(move |c| {
+            c.query_row(
+            concat!(
+                "INSERT INTO nodes (",
                 node_cols!(),
-                " FROM nodes WHERE owner = ?1"
-            ))?;
-            let nodes = stmt
-                .query_map(
-                    [owner.as_bytes().as_slice()],
-                    NodeRow::from_row,
-                )?
-                .collect::<Result<Vec<_>, _>>()?
-                .into_iter()
-                .map(Node::try_from)
-                .collect::<Result<Vec<Node>, _>>()?;
-            info!(
-                "Retrieved {} nodes in {:?}.",
-                nodes.len(),
-                s.elapsed()
-            );
-            Ok(nodes)
+                ") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                on_conflict_update!(),
+                " RETURNING ",
+                node_cols!(),
+            ),
+            params![
+                node.id,
+                node.parent_id,
+                node.node_type,
+                node.sealed_key,
+                node.owner.as_bytes(),
+                node.name_hash.as_bytes(),
+                node.sealed_name,
+                node.epoch,
+                node.size as i64,
+                node.deleted_at,
+            ],
+            NodeRow::from_row,
+        )
+        .optional()?
+        .map(Node::try_from)
+        .transpose()
         })
         .await
     }
 
-    pub async fn get_tree(
+    pub async fn insert_nodes(
         &self,
-        root: Uuid,
-        owner: VerifyingKey,
-    ) -> anyhow::Result<Tree> {
-        self.call(move |c| {
-            let s = Instant::now();
-            let mut stmt = c.prepare(
-                "WITH RECURSIVE tree AS (
-                    SELECT id, parent_id, node_type, sealed_key, owner, sealed_name, epoch, size, deleted_at
-                    FROM nodes WHERE id = ?1 AND owner = ?2
-                    UNION ALL
-                    SELECT n.id, n.parent_id, n.node_type, n.sealed_key, n.owner, n.sealed_name, n.epoch, n.size, n.deleted_at
-                    FROM nodes n JOIN tree t ON n.parent_id = t.id
-                )
-                SELECT id, parent_id, node_type, sealed_key, owner, sealed_name, epoch, size, deleted_at FROM tree",
-            )?;
-            let nodes = stmt
-                .query_map(params![root, owner.as_bytes().as_slice()], NodeRow::from_row)?
-                .collect::<Result<Vec<_>, _>>()?
-                .into_iter()
-                .map(Node::try_from)
-                .collect::<Result<Vec<Node>, _>>()?;
-
-            let mut root_node = None;
-            let mut children = Vec::with_capacity(nodes.len().saturating_sub(1));
-            for node in nodes {
-                if node.id == root {
-                    root_node = Some(node);
-                } else {
-                    children.push(node);
-                }
-            }
-            let node = root_node.ok_or_else(|| {
-                anyhow::anyhow!("root node {root} not found or not owned by caller")
-            })?;
-
-            info!("Listed (Recursively) {} nodes in {:?}.", children.len(), s.elapsed());
-            Ok(Tree { node, children })
-        })
-        .await
-    }
-
-    /// Soft-deletes node and its whole subtree. Returns the deleted nodes.
-    pub async fn delete_node(
-        &self,
-        node: Uuid,
-        owner: &VerifyingKey,
-    ) -> anyhow::Result<Vec<Node>> {
-        let owner = owner.to_bytes();
-        self.call(move |c| {
+        nodes: Vec<Node>,
+    ) -> anyhow::Result<usize> {
+        let inserted = self
+        .with_mut_conn(move |c| {
             let tx = c.transaction()?;
-            let now = Utc::now();
-
-            let rows = {
-                let mut stmt = tx.prepare(concat!(
-                    "WITH RECURSIVE subtree AS (
-                        SELECT id FROM nodes
-                        WHERE id = ?1 AND owner = ?2 AND parent_id IS NOT NULL AND deleted_at IS NULL
-                        UNION ALL
-                        SELECT n.id FROM nodes n JOIN subtree s ON n.parent_id = s.id
-                        WHERE n.deleted_at IS NULL
-                    )
-                    UPDATE nodes
-                    SET deleted_at = ?3, epoch = (epoch + 1) % 32768
-                    WHERE id IN (SELECT id FROM subtree)
-                    RETURNING ", node_cols!()
+            let mut inserted = 0;
+            {
+                let mut stmt = tx.prepare_cached(concat!(
+                    "INSERT INTO nodes (",
+                    node_cols!(),
+                    ") SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10",
+                    " WHERE EXISTS (SELECT 1 FROM nodes",
+                    " WHERE id = ?2 AND owner = ?5 AND node_type = ?11)",
+                    on_conflict_update!(),
                 ))?;
-                stmt.query_map(params![node, owner.as_slice(), now], NodeRow::from_row)?
-                    .collect::<Result<Vec<_>, _>>()?
-            };
 
-            if !rows.is_empty() {
-                tx.execute(
-                    "UPDATE nodes SET epoch = (epoch + 1) % 32768
-                     WHERE id = (SELECT parent_id FROM nodes WHERE id = ?1)",
-                    [node],
-                )?;
+                for node in &nodes {
+                    inserted += stmt.execute(params![
+                        node.id,
+                        node.parent_id,
+                        node.node_type,
+                        node.sealed_key,
+                        node.owner.as_bytes(),
+                        node.name_hash.as_bytes(),
+                        node.sealed_name,
+                        node.epoch,
+                        node.size as i64,
+                        node.deleted_at,
+                        NodeType::Directory,
+                    ])?;
+                }
             }
             tx.commit()?;
 
-            Ok(rows
-                .into_iter()
-                .map(Node::try_from)
-                .collect::<Result<Vec<_>, _>>()?)
+            debug!("Upserted {inserted} nodes.");
+            Ok(inserted)
         })
-        .await
+        .await?;
+
+        Ok(inserted)
     }
 
-    pub async fn insert_unacked_node(
+    /// Trashes the nodes and their subtrees.
+    pub async fn trash_nodes(
         &self,
-        file_id: Uuid,
+        nodes: Vec<Uuid>,
     ) -> anyhow::Result<()> {
-        self.call(move |c| {
-            c.execute(
-                "INSERT INTO unacked_nodes (node_id) VALUES (?1)",
-                [file_id],
+        self.with_mut_conn(move |c| {
+        let tx = c.transaction()?;
+        let now = Utc::now();
+
+        {
+            let mut delete = tx.prepare(
+                "WITH RECURSIVE subtree AS (
+                    SELECT id FROM nodes
+                    WHERE id = ?1 AND parent_id IS NOT NULL AND deleted_at IS NULL
+                    UNION ALL
+                    SELECT n.id FROM nodes n JOIN subtree s ON n.parent_id = s.id
+                    WHERE n.deleted_at IS NULL
+                )
+                UPDATE nodes
+                SET deleted_at = ?2, epoch = (epoch + 1) % 2147483648
+                WHERE id IN (SELECT id FROM subtree)",
             )?;
+            let mut bump = tx.prepare(
+                "UPDATE nodes SET epoch = (epoch + 1) % 2147483648
+                 WHERE id = (SELECT parent_id FROM nodes WHERE id = ?1)",
+            )?;
+
+            for node in &nodes {
+                if delete.execute(params![node, now])? > 0 {
+                    bump.execute(params![node])?;
+                }
+            }
+        }
+
+        tx.commit()?;
+        Ok(())
+    })
+    .await
+    }
+
+    /// Hard delete.
+    pub async fn delete_nodes(
+        &self,
+        nodes: Vec<Uuid>,
+    ) -> anyhow::Result<()> {
+        self.with_mut_conn(move |c| {
+            let tx = c.transaction()?;
+
+            // If node parent id references deleted node, sql fails.
+            // To prevent this situation, we defer the check to the end of transaction.
+            tx.execute_batch("PRAGMA defer_foreign_keys = ON")?;
+
+            {
+                let mut stmt =
+                    tx.prepare("DELETE FROM nodes WHERE id = ?1")?;
+                for node in &nodes {
+                    stmt.execute(params![node])?;
+                }
+            }
+
+            tx.commit()?;
             Ok(())
         })
         .await
     }
 
-    pub async fn ack_node(&self, n: Uuid) -> anyhow::Result<bool> {
-        self.call(move |c| {
-            let r = c.execute(
-                "DELETE FROM unacked_nodes WHERE node_id = ?1",
-                [n],
-            )?;
-            Ok(r > 0)
-        })
-        .await
-    }
-
-    // async fn insert_checked(
-    //     &self,
-    //     n: &Node,
-    // ) -> Result<(), InsertError> {
-    //     let Some(parent) = n.parent_id else {
-    //         return Err(InsertError::RootNotAllowed);
-    //     };
-    //     let n = n.clone();
-    //     self.call(move |c| {
-    //         // parent must exist, be owned by caller, and be a directory
-    //         let changed = c.execute(
-    //             "INSERT INTO nodes (id, parent_id, node_type, sealed_key, owner, sealed_name, size)
-    //              SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
-    //              WHERE EXISTS (SELECT 1 FROM nodes WHERE id = ?2 AND owner = ?5 AND node_type = ?8)",
-    //             params![
-    //                 n.id,
-    //                 parent,
-    //                 n.node_type,
-    //                 n.sealed_key.as_slice(),
-    //                 n.owner.as_bytes().as_slice(),
-    //                 n.sealed_name,
-    //                 n.size as i64,
-    //                 NodeType::Directory,
-    //             ],
-    //         )?;
-    //         if changed == 0 {
-    //             return Err(InsertError::ParentNotFound);
-    //         }
-    //         Ok(())
-    //     })
-    //     .await
-    // }
-    //
-    // pub async fn insert_file_node(
-    //     &self,
-    //     n: &Node,
-    // ) -> Result<(), InsertError> {
-    //     if n.node_type != NodeType::File {
-    //         return Err(InsertError::NotAFile);
-    //     }
-    //     self.insert_checked(n).await
-    // }
-
-    // pub async fn create_dir(
-    //     &self,
-    //     node: &Node,
-    //     owner: &VerifyingKey,
-    // ) -> Result<Node, InsertError> {
-    //     if node.parent_id.is_none() {
-    //         return Err(InsertError::ParentNotFound);
-    //     }
-    //     if node.node_type != NodeType::Directory {
-    //         return Err(InsertError::NotADirectory);
-    //     }
-    //     if node.owner != *owner {
-    //         return Err(InsertError::NotOwner);
-    //     }
-    //     self.insert_checked(node).await?;
-    //     Ok(node.clone())
-    // }
-
-    /// # Returns
     /// Returns list of node where first node is root and last is targeted node.
-    pub async fn get_path_to_root(
+    pub async fn get_path(
         &self,
         id: Uuid,
-    ) -> Result<Option<Vec<Node>>, rusqlite::Error> {
-        self.call(move |c| {
+    ) -> anyhow::Result<Option<Vec<Node>>> {
+        debug!("Get path to {id}");
+        self.with_conn(move |c| {
             let sql = concat!(
-                "WITH RECURSIVE path AS (
-                SELECT id, parent_id, 0 AS depth
+                "
+            WITH RECURSIVE path(node_id, next_id, depth) AS (
+                SELECT id, parent_id, 0
                 FROM nodes
                 WHERE id = ?1
                 UNION ALL
                 SELECT n.id, n.parent_id, p.depth + 1
                 FROM nodes n
-                JOIN path p ON n.id = p.parent_id
+                JOIN path p ON n.id = p.next_id
             )
             SELECT ",
                 node_cols!(),
                 " FROM nodes
-            JOIN path USING (id)
+            JOIN path ON nodes.id = path.node_id
             ORDER BY path.depth DESC"
             );
 
@@ -308,6 +281,7 @@ impl Database {
                 .collect::<Result<Vec<_>, _>>()?;
 
             if rows.is_empty() {
+                debug!("Path to {id} not found.");
                 return Ok(None);
             }
 
@@ -319,187 +293,37 @@ impl Database {
         .await
     }
 
-    pub async fn get_node(
+    /// Returns conflicting node.
+    pub async fn check_if_taken(
         &self,
-        id: Uuid,
-    ) -> Result<Option<Node>, rusqlite::Error> {
-        self.call(move |c| {
-            c.query_row(
-                "SELECT * FROM nodes WHERE id = ?1",
-                params![id],
-                NodeRow::from_row,
-            )
-            .optional()?
-            .map(Node::try_from)
-            .transpose()
-        })
-        .await
+        directory_id: Uuid,
+        name_hash: blake3::Hash,
+    ) -> anyhow::Result<Option<Node>> {
+        self.with_conn(move |c| {
+        c.query_row(
+            "
+                SELECT * FROM nodes
+                WHERE parent_id = ?1 AND name_hash = ?2 AND deleted_at IS NULL
+                LIMIT 1
+            ",
+            rusqlite::params![
+                directory_id.as_bytes().as_slice(),
+                name_hash.as_bytes().as_slice()
+            ],
+            NodeRow::from_row,
+        )
+        .optional()?
+        .map(Node::try_from)
+        .transpose()
+    })
+    .await
     }
-
-    // pub async fn move_node_if_owns(
-    //     &self,
-    //     r: MoveNodeRequest,
-    //     user: VerifyingKey,
-    // ) -> Result<(), MoveError> {
-    //     self.call(move |c| {
-    //         let owner = user.as_bytes().as_slice();
-    //         let tx = c.transaction()?;
-    //
-    //         let old_parent: Option<Uuid> = tx
-    //             .query_row(
-    //                 "SELECT parent_id FROM nodes WHERE id = ?1 AND owner = ?2",
-    //                 params![r.node_id, owner],
-    //                 |row| row.get(0),
-    //             )
-    //             .optional()?
-    //             .flatten();
-    //
-    //         let moved = tx.execute(
-    //             "UPDATE nodes SET parent_id = ?2
-    //              WHERE id = ?1 AND owner = ?3 AND parent_id IS NOT NULL
-    //              AND EXISTS (SELECT 1 FROM nodes WHERE id = ?2 AND owner = ?3 AND node_type = ?4)
-    //              AND NOT EXISTS (
-    //                 WITH RECURSIVE ancestors AS (
-    //                     SELECT id, parent_id FROM nodes WHERE id = ?2
-    //                     UNION ALL
-    //                     SELECT n.id, n.parent_id FROM nodes n JOIN ancestors a ON n.id = a.parent_id
-    //                 )
-    //                 SELECT 1 FROM ancestors WHERE id = ?1)",
-    //             params![r.node_id, r.new_parent, owner, NodeType::Directory],
-    //         )?;
-    //
-    //         if moved > 0 {
-    //             tx.execute(
-    //                 "UPDATE nodes SET epoch = (epoch + 1) % 32768 WHERE id IN (?1, ?2)",
-    //                 params![old_parent, r.new_parent],
-    //             )?;
-    //             tx.commit()?;
-    //             return Ok(());
-    //         }
-    //
-    //         let row: Option<(Option<Uuid>, Option<NodeType>)> = tx
-    //             .query_row(
-    //                 "SELECT n.parent_id, t.node_type
-    //                  FROM nodes n
-    //                  LEFT JOIN nodes t ON t.id = ?2 AND t.owner = ?3
-    //                  WHERE n.id = ?1 AND n.owner = ?3",
-    //                 params![r.node_id, r.new_parent, owner],
-    //                 |row| Ok((row.get(0)?, row.get(1)?)),
-    //             )
-    //             .optional()?;
-    //
-    //         match row {
-    //             None => Err(MoveError::NotFound),
-    //             Some((None, _)) => Err(MoveError::IsRoot),
-    //             Some((_, None)) => Err(MoveError::ParentNotFound),
-    //             Some((_, Some(t))) if t != NodeType::Directory => {
-    //                 Err(MoveError::ParentNotFolder)
-    //             }
-    //             Some(_) => Err(MoveError::Cycle),
-    //         }
-    //     })
-    //     .await
-    // }
-
-    pub async fn node_exists(
-        &self,
-        owner: VerifyingKey,
-        node: Uuid,
-    ) -> anyhow::Result<bool> {
-        self.call(move |c| {
-            c.query_row(
-                "SELECT EXISTS(SELECT 1 FROM nodes WHERE id = ?1 AND owner = ?2)",
-                params![node, owner.as_bytes().as_slice()],
-                |r| r.get(0),
-            )
-            .map_err(|e| anyhow::anyhow!("{e}"))
-        })
-        .await
-    }
-
-    /// True if `target` is `root` itself or anywhere beneath it.
-    pub async fn is_descendant(
-        &self,
-        root: Uuid,
-        target: Uuid,
-    ) -> Result<bool, rusqlite::Error> {
-        self.call(move |c| {
-            c.query_row(
-                "WITH RECURSIVE ancestors AS (
-                    SELECT id, parent_id FROM nodes WHERE id = ?2
-                    UNION ALL
-                    SELECT n.id, n.parent_id FROM nodes n JOIN ancestors a ON n.id = a.parent_id
-                )
-                SELECT EXISTS(SELECT 1 FROM ancestors WHERE id = ?1)",
-                params![root, target],
-                |r| r.get(0),
-            )
-        })
-        .await
-    }
-
-    // /// Returns the old node.
-    // pub async fn rename_node_if_owns(
-    //     &self,
-    //     id: Uuid,
-    //     last_known_parent_epoch: i16,
-    //     owner: VerifyingKey,
-    //     sealed_name: &[u8],
-    // ) -> Result<Node, RenameError> {
-    //     let sealed_name = sealed_name.to_vec();
-    //     self.call(move |c| {
-    //         let owner = owner.as_bytes().as_slice();
-    //         let tx = c.transaction()?;
-    //
-    //         let old: Option<NodeRow> = tx
-    //             .query_row(
-    //                 concat!(
-    //                     "SELECT ", node_cols!(), " FROM nodes n
-    //                      WHERE n.id = ?1 AND n.owner = ?2 AND n.parent_id IS NOT NULL
-    //                      AND (SELECT p.epoch FROM nodes p WHERE p.id = n.parent_id) = ?3"
-    //                 ),
-    //                 params![id, owner, last_known_parent_epoch],
-    //                 NodeRow::from_row,
-    //             )
-    //             .optional()?;
-    //
-    //         if let Some(row) = old {
-    //             tx.execute(
-    //                 "UPDATE nodes SET sealed_name = ?2 WHERE id = ?1",
-    //                 params![id, sealed_name],
-    //             )?;
-    //             if let Some(p) = row.parent_id {
-    //                 tx.execute(
-    //                     "UPDATE nodes SET epoch = (epoch + 1) % 32768 WHERE id = ?1",
-    //                     [p],
-    //                 )?;
-    //             }
-    //             tx.commit()?;
-    //             return Ok(Node::try_from(row)?);
-    //         }
-    //
-    //         let parent: Option<Option<Uuid>> = tx
-    //             .query_row(
-    //                 "SELECT parent_id FROM nodes WHERE id = ?1 AND owner = ?2",
-    //                 params![id, owner],
-    //                 |r| r.get(0),
-    //             )
-    //             .optional()?;
-    //
-    //         match parent {
-    //             None => Err(RenameError::NotFound),
-    //             Some(None) => Err(RenameError::IsRoot),
-    //             Some(Some(_)) => Err(RenameError::Conflict),
-    //         }
-    //     })
-    //     .await
-    // }
 
     pub async fn get_children(
         &self,
         parent: Uuid,
-    ) -> Result<Vec<Node>, rusqlite::Error> {
-        self.call(move |c| {
+    ) -> anyhow::Result<Vec<Node>> {
+        self.with_conn(move |c| {
             let mut stmt = c.prepare(concat!(
                 "SELECT ",
                 node_cols!(),
@@ -514,65 +338,137 @@ impl Database {
         .await
     }
 
-    /// Returns the existing node that conflicts with this name, if any.
-    pub async fn check_name_collision(
+    /// True if `target` is `root` itself or somewhere beneath it.
+    pub async fn is_descendant(
         &self,
-        directory_id: Uuid,
-        name_hash: blake3::Hash,
-    ) -> Result<Option<Node>, rusqlite::Error> {
-        self.call(move |c| {
-        c.query_row(
-            "SELECT * FROM nodes
-             WHERE parent_id = ?1 AND name_hash = ?2 AND deleted_at IS NULL
-             LIMIT 1",
-            rusqlite::params![
-                directory_id.as_bytes().as_slice(),
-                name_hash.as_bytes().as_slice()
-            ],
-            NodeRow::from_row,
-        )
-        .optional()?
-        .map(Node::try_from)
-        .transpose()
-    })
-    .await
+        root: Uuid,
+        target: Uuid,
+    ) -> anyhow::Result<bool> {
+        self.with_conn(move |c| {
+            c.query_row(
+                "
+                WITH RECURSIVE ancestors AS (
+                    SELECT id, parent_id FROM nodes WHERE id = ?2
+                    UNION ALL
+                    SELECT n.id, n.parent_id FROM nodes n JOIN ancestors a ON n.id = a.parent_id
+                )
+                SELECT EXISTS(SELECT 1 FROM ancestors WHERE id = ?1)",
+                params![root, target],
+                |r| r.get(0),
+            )
+        })
+        .await
     }
 
-    pub async fn get_children_if_owns(
+    /// Returns true if node with given id and owner is found in database.
+    pub async fn node_exists(
         &self,
-        parent: Uuid,
-    ) -> Result<Children, rusqlite::Error> {
-        self.call(move |c| {
-            let Some(parent_row) = c
-                .query_row(
-                    concat!(
-                        "SELECT ",
-                        node_cols!(),
-                        " FROM nodes WHERE id = ?1"
-                    ),
-                    [parent],
-                    NodeRow::from_row,
-                )
-                .optional()?
-            else {
-                return Ok(Children::Forbidden);
-            };
-            let parent_node = Node::try_from(parent_row)?;
+        owner: VerifyingKey,
+        node: Uuid,
+    ) -> anyhow::Result<bool> {
+        self.with_conn(move |c| {
+            c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM nodes WHERE id = ?1 AND owner = ?2)",
+                params![node, owner.as_bytes().as_slice()],
+                |r| r.get(0),
+            )
+        })
+        .await
+    }
 
+    /// Get all nodes stored in database.
+    pub async fn get_all_nodes(&self) -> anyhow::Result<Vec<Node>> {
+        self.with_conn(move |c| {
             let mut stmt = c.prepare(concat!(
                 "SELECT ",
                 node_cols!(),
-                " FROM nodes WHERE parent_id = ?1"
+                " FROM nodes"
             ))?;
-            let children = stmt
-                .query_map([parent], NodeRow::from_row)?
-                .collect::<Result<Vec<_>, _>>()?
-                .into_iter()
-                .map(Node::try_from)
-                .collect::<Result<Vec<_>, _>>()?;
-
-            Ok(Children::Ok((parent_node, children)))
+            let mut nodes = Vec::new();
+            for row in stmt.query_map([], NodeRow::from_row)? {
+                nodes.push(Node::try_from(row?)?);
+            }
+            Ok(nodes)
         })
         .await
+    }
+
+    /// Rename node and bump epoch.
+    pub async fn move_node(
+        &self,
+        id: Uuid,
+        new_name: FileName<SealedName>,
+        name_hash: blake3::Hash,
+    ) -> anyhow::Result<()> {
+        todo!();
+        self.with_mut_conn(move |c| {
+            let tx = c.transaction()?;
+
+            let row = tx
+                .query_row(
+                concat!(
+                    "UPDATE nodes SET sealed_name = ?2, name_hash = ?3
+                     WHERE id = ?1 AND deleted_at IS NULL
+                     RETURNING ",
+                    node_cols!()
+                ),
+                params![id, new_name, name_hash.as_bytes()],
+                NodeRow::from_row,
+                )
+                .optional()?;
+
+            if row.is_some() {
+                tx.execute(
+                    "UPDATE nodes SET epoch = (epoch + 1) % 2147483648
+                    WHERE id = (SELECT parent_id FROM nodes WHERE id = ?1)",
+                    params![id],
+                )?;
+            }
+
+            tx.commit()?;
+
+            Ok(row.map(Node::try_from).transpose()?)
+        })
+        .await?;
+        Ok(())
+    }
+
+    /// Rename node and bump epoch.
+    pub async fn rename_node(
+        &self,
+        id: Uuid,
+        new_name: FileName<SealedName>,
+        name_hash: blake3::Hash,
+    ) -> anyhow::Result<()> {
+        self.with_mut_conn(move |c| {
+            let tx = c.transaction()?;
+
+            let row = tx
+                .query_row(
+                concat!(
+                    "UPDATE nodes SET sealed_name = ?2, name_hash = ?3
+                     WHERE id = ?1 AND deleted_at IS NULL
+                     RETURNING ",
+                    node_cols!()
+                ),
+                params![id, new_name, name_hash.as_bytes()],
+                NodeRow::from_row,
+                )
+                .optional()?;
+
+            if row.is_some() {
+                tx.execute(
+                    "UPDATE nodes SET epoch = (epoch + 1) % 2147483648
+                    WHERE id = (SELECT parent_id FROM nodes WHERE id = ?1)",
+                    params![id],
+                )?;
+            }
+
+            tx.commit()?;
+
+            Ok(row.map(Node::try_from).transpose()?)
+        })
+        .await?;
+        Ok(())
     }
 }
