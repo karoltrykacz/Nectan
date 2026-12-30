@@ -1,8 +1,7 @@
 use fuser::BackgroundSession;
-use tracing::debug;
 
 pub async fn run_notifier(session: BackgroundSession) {
-    let notifier = session.notifier();
+    let _notifier = session.notifier();
 
     // notifier.inval_inode(ino, offset, len)
 

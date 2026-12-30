@@ -1,3 +1,5 @@
+use std::ffi::OsStr;
+
 use crate::{
     api::{CreateDirectoryRequest, Node, NodeType},
     client::CloudClient,
@@ -12,7 +14,7 @@ impl CloudClient {
     pub async fn create_dir(
         &self,
         parent_id: Uuid,
-        name: impl Into<String>,
+        name: impl AsRef<OsStr>,
     ) -> anyhow::Result<Node> {
         debug!("Creating directory.");
         let name = FileName::<PlainText>::new(name)?;
@@ -51,7 +53,6 @@ impl CloudClient {
             node_type: NodeType::Directory,
             sealed_name,
             sealed_key,
-            owner: self.user_id,
             epoch: 0,
             size: 0,
             deleted_at: None,

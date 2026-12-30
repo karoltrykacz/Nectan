@@ -1,14 +1,10 @@
 use crate::{
     api::Node,
-    filename::{FileName, PlainText},
-    mount::fuse::{Filesystem, anyhow_errno, parse_name},
+    mount::fuse::{Filesystem, anyhow_errno},
 };
-use fuser::{
-    Errno, FileHandle, INodeNo, LockOwner, OpenFlags, Owner,
-    RenameFlags, ReplyEmpty, Request,
-};
-use std::{ffi::OsStr, sync::atomic::Ordering};
-use tracing::{error, info, trace, warn};
+use fuser::{Errno, INodeNo};
+use std::sync::atomic::Ordering;
+use tracing::{error, trace};
 use uuid::Uuid;
 
 #[derive(Debug)]

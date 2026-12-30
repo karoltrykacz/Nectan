@@ -3,11 +3,10 @@ use crate::{
     mount::fuse::{Filesystem, anyhow_errno, parse_name},
 };
 use fuser::{
-    Errno, FileHandle, INodeNo, LockOwner, OpenFlags, Owner,
-    RenameFlags, ReplyEmpty, Request,
+    Errno, INodeNo, Owner, RenameFlags, ReplyEmpty, Request,
 };
 use std::ffi::OsStr;
-use tracing::{error, info, trace, warn};
+use tracing::{error, trace};
 
 impl Filesystem {
     pub(super) fn rename(

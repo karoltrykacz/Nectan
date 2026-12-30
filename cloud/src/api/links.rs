@@ -1,11 +1,11 @@
 use crate::{
-    comment::Comment,
+    comment::SealedComment,
     crypto::{Key, SALT_LEN, SealedKey},
     link_uuid::LinkUuid,
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, Utc};
-use ed25519_dalek::VerifyingKey;
+use email_address::EmailAddress;
 use serde::{Deserialize, Serialize};
 use serde_with::serde_as;
 use std::fmt;
@@ -24,12 +24,12 @@ pub struct PasswordProtection {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct NodeLink {
     pub link_id: LinkUuid,
-    pub owner: VerifyingKey,
+    pub owner: EmailAddress,
     pub node_id: Uuid,
     pub created_at: DateTime<Utc>,
     pub expires_at: Option<DateTime<Utc>>,
     pub password_protection: Option<PasswordProtection>,
-    pub comment: Option<Comment>,
+    pub comment: Option<SealedComment>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -39,7 +39,7 @@ pub struct CreateLinkRequest {
     /// If it's None, link will be alive until the node is deleted or trashed.
     pub expire_at: Option<DateTime<Utc>>,
     pub password_protection: Option<PasswordProtection>,
-    pub comment: Option<Comment>,
+    pub comment: Option<SealedComment>,
 }
 
 impl fmt::Debug for PasswordProtection {
@@ -60,10 +60,7 @@ impl fmt::Debug for NodeLink {
         f.debug_struct("NodeLink")
             .field("link_id", &self.link_id.uuid())
             .field("<derived region>", &self.link_id.region())
-            .field(
-                "owner",
-                &URL_SAFE_NO_PAD.encode(self.owner.as_bytes()),
-            )
+            .field("owner", &self.owner)
             .field("node_id", &self.node_id)
             .field("created_at", &self.created_at)
             .field("expires_at", &self.expires_at)

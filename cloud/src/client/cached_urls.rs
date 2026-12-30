@@ -58,3 +58,32 @@ impl CachedUrls {
         Some(entry.url.clone())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn returns_live_urls_and_removes_expired_ones() {
+        let cache = CachedUrls::new();
+        let live = Uuid::new_v4();
+        let expired = Uuid::new_v4();
+        cache.add(
+            live,
+            "https://example.com/live",
+            Duration::from_secs(60),
+        );
+        cache.add(
+            expired,
+            "https://example.com/expired",
+            Duration::ZERO,
+        );
+
+        assert_eq!(
+            cache.get(&live).as_deref(),
+            Some("https://example.com/live")
+        );
+        assert_eq!(cache.get(&expired), None);
+        assert_eq!(cache.get(&Uuid::new_v4()), None);
+    }
+}

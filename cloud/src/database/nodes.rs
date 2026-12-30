@@ -3,23 +3,21 @@ use crate::{
     database::{Database, NodeRow},
     filename::{FileName, SealedName},
 };
-use anyhow::bail;
 use chrono::Utc;
-use ed25519_dalek::VerifyingKey;
-use rusqlite::{Connection, OptionalExtension, Row, params};
-use tracing::{debug, error};
+use rusqlite::{Connection, OptionalExtension, params};
+use tracing::debug;
 use uuid::Uuid;
 
 macro_rules! node_cols {
     () => {
-        "id, parent_id, node_type, sealed_key, owner, name_hash, sealed_name, epoch, size, deleted_at"
+        "id, parent_id, node_type, sealed_key, name_hash, sealed_name, epoch, size, deleted_at"
     };
 }
 
 macro_rules! on_conflict_update {
     () => {
         "
-        ON CONFLICT(id) DO UPDATE SET
+        ON CONFLICT DO UPDATE SET
             parent_id = excluded.parent_id,
             node_type = excluded.node_type,
             sealed_key = excluded.sealed_key,
@@ -28,7 +26,6 @@ macro_rules! on_conflict_update {
             epoch = excluded.epoch,
             size = excluded.size,
             deleted_at = excluded.deleted_at
-        WHERE nodes.owner = excluded.owner
         "
     };
 }
@@ -38,21 +35,19 @@ impl Database {
         conn: &Connection,
     ) -> anyhow::Result<()> {
         conn.execute_batch(
-                "CREATE TABLE IF NOT EXISTS nodes (
+            "
+                CREATE TABLE IF NOT EXISTS nodes (
                     id           BLOB     PRIMARY KEY,
                     parent_id    BLOB     REFERENCES nodes(id),
                     node_type    INTEGER  NOT NULL CHECK (node_type IN (0, 1)),
                     sealed_key   BLOB     NOT NULL CHECK (length(sealed_key) = 60),
-                    owner        BLOB     NOT NULL CHECK (length(owner) = 32),
                     name_hash    BLOB     NOT NULL CHECK (length(name_hash) = 32),
                     sealed_name  BLOB     NOT NULL,
                     epoch        INTEGER  NOT NULL DEFAULT 0,
                     size         INTEGER  NOT NULL,
                     deleted_at   TEXT     DEFAULT NULL,
-                    UNIQUE (id, owner),
                     CHECK (parent_id IS NOT id)
                 );
-                CREATE INDEX IF NOT EXISTS nodes_owners ON nodes (owner);
                 CREATE INDEX IF NOT EXISTS parents ON nodes (parent_id);
 
                 CREATE UNIQUE INDEX IF NOT EXISTS nodes_unique_name
@@ -97,7 +92,7 @@ impl Database {
             Ok(c.query_row(
                 "SELECT node_type FROM nodes WHERE id = ?1",
                 params![id],
-                |row| row.get(0),
+                |row| row.get("node_type"),
             )
             .optional()?)
         })
@@ -111,31 +106,30 @@ impl Database {
         let node = node.to_owned();
         self.with_conn(move |c| {
             c.query_row(
-            concat!(
-                "INSERT INTO nodes (",
-                node_cols!(),
-                ") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-                on_conflict_update!(),
-                " RETURNING ",
-                node_cols!(),
-            ),
-            params![
-                node.id,
-                node.parent_id,
-                node.node_type,
-                node.sealed_key,
-                node.owner.as_bytes(),
-                node.name_hash.as_bytes(),
-                node.sealed_name,
-                node.epoch,
-                node.size as i64,
-                node.deleted_at,
-            ],
-            NodeRow::from_row,
-        )
-        .optional()?
-        .map(Node::try_from)
-        .transpose()
+                concat!(
+                    "INSERT INTO nodes (",
+                    node_cols!(),
+                    ") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                    on_conflict_update!(),
+                    " RETURNING ",
+                    node_cols!(),
+                ),
+                params![
+                    node.id,
+                    node.parent_id,
+                    node.node_type,
+                    node.sealed_key,
+                    node.name_hash.as_bytes(),
+                    node.sealed_name,
+                    node.epoch,
+                    node.size as i64,
+                    node.deleted_at,
+                ],
+                NodeRow::from_row,
+            )
+            .optional()?
+            .map(Node::try_from)
+            .transpose()
         })
         .await
     }
@@ -145,41 +139,40 @@ impl Database {
         nodes: Vec<Node>,
     ) -> anyhow::Result<usize> {
         let inserted = self
-        .with_mut_conn(move |c| {
-            let tx = c.transaction()?;
-            let mut inserted = 0;
-            {
-                let mut stmt = tx.prepare_cached(concat!(
-                    "INSERT INTO nodes (",
-                    node_cols!(),
-                    ") SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10",
-                    " WHERE EXISTS (SELECT 1 FROM nodes",
-                    " WHERE id = ?2 AND owner = ?5 AND node_type = ?11)",
-                    on_conflict_update!(),
-                ))?;
+            .with_mut_conn(move |c| {
+                let tx = c.transaction()?;
+                let mut inserted = 0;
+                {
+                    let mut stmt = tx.prepare_cached(concat!(
+                        "INSERT INTO nodes (",
+                        node_cols!(),
+                        ") SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9",
+                        " WHERE EXISTS (SELECT 1 FROM nodes",
+                        " WHERE id = ?2 AND node_type = ?10)",
+                        on_conflict_update!(),
+                    ))?;
 
-                for node in &nodes {
-                    inserted += stmt.execute(params![
-                        node.id,
-                        node.parent_id,
-                        node.node_type,
-                        node.sealed_key,
-                        node.owner.as_bytes(),
-                        node.name_hash.as_bytes(),
-                        node.sealed_name,
-                        node.epoch,
-                        node.size as i64,
-                        node.deleted_at,
-                        NodeType::Directory,
-                    ])?;
+                    for node in &nodes {
+                        inserted += stmt.execute(params![
+                            node.id,
+                            node.parent_id,
+                            node.node_type,
+                            node.sealed_key,
+                            node.name_hash.as_bytes(),
+                            node.sealed_name,
+                            node.epoch,
+                            node.size as i64,
+                            node.deleted_at,
+                            NodeType::Directory,
+                        ])?;
+                    }
                 }
-            }
-            tx.commit()?;
+                tx.commit()?;
 
-            debug!("Upserted {inserted} nodes.");
-            Ok(inserted)
-        })
-        .await?;
+                debug!("Upserted {inserted} nodes.");
+                Ok(inserted)
+            })
+            .await?;
 
         Ok(inserted)
     }
@@ -231,11 +224,7 @@ impl Database {
     ) -> anyhow::Result<()> {
         self.with_mut_conn(move |c| {
             let tx = c.transaction()?;
-
-            // If node parent id references deleted node, sql fails.
-            // To prevent this situation, we defer the check to the end of transaction.
             tx.execute_batch("PRAGMA defer_foreign_keys = ON")?;
-
             {
                 let mut stmt =
                     tx.prepare("DELETE FROM nodes WHERE id = ?1")?;
@@ -243,7 +232,6 @@ impl Database {
                     stmt.execute(params![node])?;
                 }
             }
-
             tx.commit()?;
             Ok(())
         })
@@ -360,16 +348,15 @@ impl Database {
         .await
     }
 
-    /// Returns true if node with given id and owner is found in database.
+    /// Returns true if a node with the given id is found in the database.
     pub async fn node_exists(
         &self,
-        owner: VerifyingKey,
         node: Uuid,
     ) -> anyhow::Result<bool> {
         self.with_conn(move |c| {
             c.query_row(
-                "SELECT EXISTS(SELECT 1 FROM nodes WHERE id = ?1 AND owner = ?2)",
-                params![node, owner.as_bytes().as_slice()],
+                "SELECT EXISTS(SELECT 1 FROM nodes WHERE id = ?1)",
+                params![node],
                 |r| r.get(0),
             )
         })
@@ -393,44 +380,46 @@ impl Database {
         .await
     }
 
-    /// Rename node and bump epoch.
+    //// Move node under a new parent.
+    /// Bump epoch of the old and new parent.
     pub async fn move_node(
         &self,
         id: Uuid,
-        new_name: FileName<SealedName>,
+        destination: Uuid,
+        new_key: crate::crypto::Key<crate::crypto::SealedKey>,
         name_hash: blake3::Hash,
     ) -> anyhow::Result<()> {
-        todo!();
         self.with_mut_conn(move |c| {
-            let tx = c.transaction()?;
+        let tx = c.transaction()?;
 
-            let row = tx
-                .query_row(
-                concat!(
-                    "UPDATE nodes SET sealed_name = ?2, name_hash = ?3
-                     WHERE id = ?1 AND deleted_at IS NULL
-                     RETURNING ",
-                    node_cols!()
-                ),
-                params![id, new_name, name_hash.as_bytes()],
-                NodeRow::from_row,
-                )
-                .optional()?;
+        let old_parent: Uuid = tx.query_row(
+            "SELECT parent_id FROM nodes WHERE id = ?1",
+            params![id],
+            |row| row.get("parent_id"),
+        )?;
 
-            if row.is_some() {
-                tx.execute(
-                    "UPDATE nodes SET epoch = (epoch + 1) % 2147483648
-                    WHERE id = (SELECT parent_id FROM nodes WHERE id = ?1)",
-                    params![id],
-                )?;
+        let moved = tx.execute(
+            "UPDATE nodes SET parent_id = ?2, sealed_key = ?3, name_hash = ?4 WHERE id = ?1",
+            params![id, destination, new_key, name_hash.as_bytes()],
+        )?;
+
+        if moved != 1 {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
+        }
+
+        for parent in [old_parent, destination] {
+            let bumped = tx.execute(
+                "UPDATE nodes SET epoch = (epoch + 1) % 2147483648 WHERE id = ?1",
+                params![parent],
+            )?;
+            if bumped != 1 {
+                return Err(rusqlite::Error::QueryReturnedNoRows);
             }
+        }
 
-            tx.commit()?;
-
-            Ok(row.map(Node::try_from).transpose()?)
-        })
-        .await?;
-        Ok(())
+        tx.commit()
+    })
+    .await
     }
 
     /// Rename node and bump epoch.

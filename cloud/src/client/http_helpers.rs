@@ -47,6 +47,40 @@ impl CloudClient {
         Ok(postcard::from_bytes(&bytes)?)
     }
 
+    #[instrument(level = "debug", skip_all, fields(path = %path), err(Debug))]
+    pub async fn get<Res>(&self, path: &str) -> anyhow::Result<Res>
+    where
+        Res: DeserializeOwned,
+    {
+        let bearer = self.bearer().await?;
+        let url = self.url.join(path)?;
+
+        let res =
+            self.client.get(url).bearer_auth(bearer).send().await?;
+        debug!(status = %res.status(), "response");
+
+        let bytes = res.error_for_status()?.bytes().await?;
+
+        Ok(postcard::from_bytes(&bytes)?)
+    }
+
+    #[instrument(level = "debug", skip_all, fields(path = %path), err(Debug))]
+    pub async fn delete(&self, path: &str) -> anyhow::Result<()> {
+        let bearer = self.bearer().await?;
+        let url = self.url.join(path)?;
+
+        let res = self
+            .client
+            .delete(url)
+            .bearer_auth(bearer)
+            .send()
+            .await?;
+        debug!(status = %res.status(), "response");
+
+        res.error_for_status()?;
+        Ok(())
+    }
+
     #[instrument(level = "debug", skip_all, fields(path = %path))]
     pub async fn post_with_error<Req, Res, E>(
         &self,

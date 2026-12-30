@@ -43,11 +43,13 @@ impl CloudClient {
             },
         )
         .await?;
+
         self.or_sync(
             node.id,
             self.database.rename_node(node.id, new_name, name_hash),
         )
         .await;
+
         Ok(())
     }
 }

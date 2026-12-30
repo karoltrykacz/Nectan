@@ -1,7 +1,7 @@
 use crate::api::links::PasswordProtection;
 use crate::api::links::{CreateLinkRequest, NodeLink};
 use crate::client::CloudClient;
-use crate::comment::Comment;
+use crate::comment::{Comment, SealedComment};
 use crate::link_uuid::LinkUuid;
 use anyhow::Context;
 use base64::Engine;
@@ -12,6 +12,29 @@ use tracing::{info, trace};
 use uuid::Uuid;
 
 impl CloudClient {
+    async fn seal_link_comment(
+        &self,
+        root: Uuid,
+        comment: Option<Comment>,
+    ) -> anyhow::Result<Option<SealedComment>> {
+        let Some(comment) = comment else {
+            return Ok(None);
+        };
+        let key = self.get_key(root).await?;
+        Ok(Some(SealedComment::new(&comment, root, &key.cipher())))
+    }
+
+    pub async fn read_link_comment(
+        &self,
+        link: &NodeLink,
+    ) -> anyhow::Result<Option<Comment>> {
+        let Some(comment) = &link.comment else {
+            return Ok(None);
+        };
+        let key = self.get_key(link.node_id).await?;
+        Ok(Some(comment.open(link.node_id, &key.cipher())?))
+    }
+
     pub async fn create_link_to_node(
         &self,
         r: CreateLinkRequest,
@@ -69,6 +92,7 @@ impl CloudClient {
         comment: Option<Comment>,
         password_protection: Option<PasswordProtection>,
     ) -> anyhow::Result<String> {
+        let comment = self.seal_link_comment(root, comment).await?;
         let with_password = password_protection.is_some();
         let r = CreateLinkRequest {
             root,
@@ -100,6 +124,7 @@ impl CloudClient {
         comment: Option<Comment>,
         password_protection: Option<PasswordProtection>,
     ) -> anyhow::Result<String> {
+        let comment = self.seal_link_comment(root, comment).await?;
         let r = CreateLinkRequest {
             root,
             expire_at,

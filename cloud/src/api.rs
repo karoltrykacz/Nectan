@@ -2,10 +2,17 @@ pub mod activity_log;
 pub mod authentication;
 pub mod common;
 pub mod events;
+pub mod feedback;
 pub mod frecent;
+pub mod inbox;
 pub mod links;
 pub mod nodes;
+pub mod plan;
+pub mod role;
+pub mod share;
+pub mod shared_drive;
 pub mod stars;
+pub mod stats;
 pub mod uploads;
 pub mod user;
 pub mod versions;
@@ -15,7 +22,6 @@ use crate::crypto::{Key, SealedKey};
 use crate::filename::{FileName, SealedName};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, Utc};
-use ed25519_dalek::VerifyingKey;
 use serde::{Deserialize, Serialize};
 use serde_with::serde_as;
 use std::fmt;
@@ -23,8 +29,7 @@ use uuid::Uuid;
 
 pub const NECTAN_URL: &'static str = "http://localhost:3333";
 
-#[derive(Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "sqlx", derive(sqlx::FromRow))]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Node {
     pub id: Uuid,
     pub parent_id: Option<Uuid>,
@@ -32,7 +37,6 @@ pub struct Node {
     pub sealed_key: Key<SealedKey>,
     pub sealed_name: FileName<SealedName>,
     pub size: u64,
-    pub owner: VerifyingKey,
     pub epoch: i32,
     /// Keyed hash of filename.
     pub name_hash: blake3::Hash,
@@ -54,10 +58,6 @@ impl fmt::Debug for Node {
             .field("deleted_at", &self.deleted_at)
             .field("epoch", &self.epoch)
             .field("size", &self.size)
-            .field(
-                "owner",
-                &URL_SAFE_NO_PAD.encode(self.owner.as_bytes()),
-            )
             .finish()
     }
 }

@@ -87,6 +87,18 @@ impl CloudClient {
         )
         .await?;
         info!("Moved node.");
+
+        self.or_sync_multiple(
+            &vec![node.id, destination],
+            self.database.move_node(
+                node.id,
+                destination,
+                r.new_key.clone(),
+                name_hash,
+            ),
+        )
+        .await;
+
         Ok(())
     }
 }

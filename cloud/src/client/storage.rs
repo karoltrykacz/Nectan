@@ -1,7 +1,6 @@
 use crate::client::CloudClient;
-use std::{any, path::PathBuf};
-use tokio::fs::{self, File, OpenOptions};
-use uuid::Uuid;
+use std::path::PathBuf;
+use tokio::fs::{File, OpenOptions};
 
 pub struct StorageConfig {
     /// Maximum size of files cached on local filesystem.

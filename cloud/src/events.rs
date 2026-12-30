@@ -1,8 +1,7 @@
-use crate::api::{Node, events::LiveEvent};
+use crate::api::events::LiveEvent;
 use anyhow::Context;
 use futures::{SinkExt, StreamExt};
 use reqwest::Url;
-use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use tokio::sync::broadcast;
 use tracing::{debug, error, info, warn};

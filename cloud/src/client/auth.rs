@@ -1,24 +1,26 @@
 use crate::{
     api::{
-        PrepareIdResponse,
         authentication::{
             AuthRequest, AuthResponse, EARLY_AUTH_TTL, ServerNonce,
         },
-        user::{RegisterUserPayload, RegisterUserRequest},
+        user::{
+            RegisterUserPayload, RegisterUserRequest,
+            SEALED_ACCOUNT_SEED_LEN,
+        },
     },
     client::{CloudClient, NECTAN_URL},
-    crypto::{PlainKey, SALT_LEN, SEALED_KEY_LEN, seal},
+    crypto::{PlainKey, SALT_LEN, seal},
     filename::{FileName, PlainText},
     password::Password,
     region::Region,
 };
 use anyhow::{Context, bail};
 use argon2::Argon2;
-use blake3::KEY_LEN;
-use chacha20poly1305::{ChaCha20Poly1305, Key, KeyInit};
-use ed25519_dalek::Signer;
+use chacha20poly1305::{ChaCha20Poly1305, KeyInit};
 use email_address::EmailAddress;
 use http::StatusCode;
+use ml_dsa::{Keypair, MlDsa65, Signer, SigningKey};
+use ml_kem::{DecapsulationKey, MlKem1024};
 use rand::{Rng, rand_core::UnwrapErr, rngs::SysRng};
 use std::{sync::Arc, time::Duration};
 use tokio::sync::Mutex;
@@ -55,37 +57,55 @@ impl CloudClient {
         region: Region,
         sent: tokio::sync::oneshot::Sender<()>,
     ) -> anyhow::Result<()> {
-        // Create new account identity.
         let mut rng = UnwrapErr(SysRng);
-        let master_key =
-            ed25519_dalek::SigningKey::generate(&mut rng);
 
-        let mut salt = [0u8; SALT_LEN];
-        rng.fill_bytes(&mut salt);
+        // Create new account identity.
+        let mut master_seed = [0u8; 32];
+        rng.fill_bytes(&mut master_seed);
 
-        // Derive master key encryption key.
-        // This key wraps client's master key as is root node data key.
-        let mut master_encryption_key = [0u8; KEY_LEN];
+        let mut password_salt = [0u8; SALT_LEN];
+        rng.fill_bytes(&mut password_salt);
+
+        // Create key encryption key. Which encrypts private decapsulation key.
+        let mut key_encryption_key = [0u8; 32];
         CloudClient::account_argon2_params().hash_password_into(
             password.get().as_bytes(),
-            &salt,
-            &mut master_encryption_key,
+            &password_salt,
+            &mut key_encryption_key,
         )?;
 
-        // Encrypt the master key.
         let cipher =
-            ChaCha20Poly1305::new(&master_encryption_key.into());
-        let aad = b"nectan/master-key/v1";
-        let sealed_master_key: [u8; SEALED_KEY_LEN] =
-            seal(&cipher, aad, master_key.as_bytes())
-                .try_into()
-                .unwrap();
+            ChaCha20Poly1305::new(&key_encryption_key.into());
+
+        let sealed_account_seed: [u8; SEALED_ACCOUNT_SEED_LEN] =
+            seal(&cipher, &[], &master_seed).try_into().unwrap();
+
+        let mut hasher = blake3::Hasher::new_derive_key("kem-seed");
+        hasher.update(&master_seed);
+
+        let mut kem_seed = [0u8; 64];
+        blake3::Hasher::new_derive_key("kem-seed")
+            .update(&master_seed)
+            .finalize_xof()
+            .fill(&mut kem_seed);
+
+        let d_key = DecapsulationKey::<MlKem1024>::from_seed(
+            ml_kem::Seed::from(kem_seed),
+        );
+        let e_key = d_key.encapsulation_key().clone();
+
+        let dsa_seed: [u8; 32] =
+            blake3::derive_key("dsa-seed", &master_seed);
+        let dsa_signing_key =
+            SigningKey::<MlDsa65>::from_seed(&dsa_seed.into());
+        let dsa_verifying_key: ml_dsa::VerifyingKey<MlDsa65> =
+            dsa_signing_key.verifying_key();
 
         let client = reqwest::Client::new();
 
+        // Obtain nonce with keyed blake3 hash. Required to create and seal first root node.
         let r =
             client.post(format!("{NECTAN_URL}/nonce")).send().await?;
-
         let server_nonce =
             postcard::from_bytes::<ServerNonce>(&r.bytes().await?)?;
 
@@ -97,19 +117,19 @@ impl CloudClient {
             .unwrap()
             .seal(root_node_id, &cipher);
         let root_node_key = root_node_key.seal(root_node_id, &cipher);
-        let user_id = master_key.verifying_key();
 
         let p = RegisterUserPayload {
-            user_id,
-            email,
-            sealed_master_key,
-            salt,
+            email: email.clone(),
+            dsa_verifying_key,
+            e_key,
+            sealed_account_seed,
+            salt: password_salt,
             region,
             root_node_key,
             server_nonce,
             root_name,
         };
-        let p = RegisterUserRequest::new(&master_key, p);
+        let p = RegisterUserRequest::new(&dsa_signing_key, p);
         let body = postcard::to_allocvec(&p).unwrap();
 
         let r = client
@@ -149,12 +169,13 @@ impl CloudClient {
         }
 
         CloudClient::persist_data(
-            &master_key,
-            master_encryption_key,
+            &dsa_signing_key,
+            &d_key,
+            key_encryption_key,
             root_node_id,
+            &email,
             region,
         )?;
-
         Ok(())
     }
 
@@ -170,18 +191,15 @@ impl CloudClient {
     async fn authorize_once(&self) -> anyhow::Result<()> {
         let url = self.url.join("authorize").unwrap();
         info!("Authorizing client. [{url}].");
-
         let nonce = self
             .obtain_nonce()
             .await
             .context("Failed to obtain server nonce.")?;
-
-        let user_id = self.user_id;
         let sig =
-            self.master_key.sign(&postcard::to_allocvec(&nonce)?);
+            self.signing_key.sign(&postcard::to_allocvec(&nonce)?);
 
         let r = AuthRequest {
-            user_id,
+            email: self.email.clone(),
             nonce,
             sig,
         };

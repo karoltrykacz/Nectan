@@ -4,7 +4,7 @@ mod transfers;
 
 use crate::{
     api::{Node, NodeType},
-    crypto::{Key, SealedKey, parse_ed_key},
+    crypto::{Key, SealedKey},
     filename::{FileName, SealedName},
 };
 use anyhow::Context;
@@ -17,7 +17,6 @@ use rusqlite::{
 };
 use std::path::Path;
 use std::{
-    ffi::OsString,
     path::PathBuf,
     sync::{Arc, Mutex},
     time::Instant,
@@ -165,8 +164,8 @@ impl Database {
         {
             let mut stmt = tx.prepare(
                 "
-                INSERT INTO nodes (id, parent_id, node_type, epoch, sealed_key, owner, sealed_name, size, name_hash)
-                SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9"
+                INSERT INTO nodes (id, parent_id, node_type, epoch, sealed_key, sealed_name, size, name_hash)
+                SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8"
             )?;
 
             for n in nodes {
@@ -176,7 +175,6 @@ impl Database {
                     n.node_type,
                     n.epoch,
                     n.sealed_key.as_bytes(),
-                    n.owner.as_bytes(),
                     n.sealed_name,
                     n.size as i64,
                     n.name_hash.as_bytes()
@@ -193,7 +191,6 @@ impl Database {
     /// List directories.
     pub async fn list_dirs(&self) -> anyhow::Result<Vec<Node>> {
         self.with_conn(|conn| {
-            let s = Instant::now();
             let mut stmt = conn.prepare(concat!(
                 "SELECT * FROM nodes WHERE node_type = ?1"
             ))?;
@@ -245,7 +242,6 @@ struct NodeRow {
     parent_id: Option<Uuid>,
     node_type: NodeType,
     sealed_key: Vec<u8>,
-    owner: Vec<u8>,
     sealed_name: Vec<u8>,
     name_hash: [u8; 32],
     epoch: i32,
@@ -260,7 +256,6 @@ impl NodeRow {
             node_type: r.get("node_type")?,
             sealed_key: r.get("sealed_key")?,
             name_hash: r.get("name_hash")?,
-            owner: r.get("owner")?,
             sealed_name: r.get("sealed_name")?,
             epoch: r.get("epoch")?,
             size: r.get("size")?,
@@ -312,8 +307,6 @@ impl TryFrom<NodeRow> for Node {
                 &r.sealed_name,
             )
             .map_err(|e| decode_err(e.to_string()))?,
-            owner: parse_ed_key(&r.owner)
-                .map_err(|e| decode_err(e.to_string()))?,
             epoch: r.epoch,
             deleted_at: r.deleted_at,
         })

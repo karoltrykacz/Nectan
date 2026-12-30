@@ -2,35 +2,20 @@ use crate::{
     api::{EpochsModel, Node},
     client::CloudClient,
 };
-use std::{sync::Arc, time::Instant};
-use tracing::{debug, error, info, trace};
+use tracing::{debug, error, info};
 use uuid::Uuid;
 
 impl CloudClient {
     pub async fn sync_all(&self) -> anyhow::Result<()> {
         info!("Syncing all nodes.");
-        let url = self.url.join("nodes/list").unwrap();
-        let bearer = self.bearer().await?;
-
-        let r = self
-            .client
-            .post(url)
-            .bearer_auth(bearer)
-            .send()
-            .await?
-            .error_for_status()?;
-
-        let nodes =
-            postcard::from_bytes::<Vec<Node>>(&r.bytes().await?)?;
-
-        info!("Downloaded ALL nodes.");
+        let nodes: Vec<Node> = self.post("nodes/list", &()).await?;
         let db = self.database.clone();
+
         tokio::task::spawn_blocking(move || {
             db.replace_nodes(&nodes)?;
             Ok::<(), anyhow::Error>(())
         })
-        .await
-        .unwrap()?;
+        .await??;
         info!("Synced ALL nodes.");
         Ok(())
     }
@@ -46,10 +31,6 @@ impl CloudClient {
         Ok(r)
     }
 
-    /// This alone won't send newly created directories.
-    /// However we will see that some directories are changed and will fetch them one by one.
-    ///
-    /// Changed dirs are synced one by one in custom tokio job.
     pub async fn sync(&self) -> anyhow::Result<()> {
         let dirs = self.database.list_dirs().await?;
 

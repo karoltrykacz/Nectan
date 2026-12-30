@@ -11,13 +11,10 @@ impl CloudClient {
     /// Trash node.
     pub async fn trash_node(&self, node: Uuid) -> anyhow::Result<()> {
         debug!("Trashing [{node}]");
-        self.post::<_, ()>(
-            "nodes/trash",
-            &TrashNodeRequest {
-                nodes: bounded_vec![node],
-            },
-        )
-        .await?;
+        let r = TrashNodeRequest {
+            nodes: bounded_vec![node],
+        };
+        self.post::<_, ()>("nodes/trash", &r).await?;
         self.or_sync(node, self.database.trash_nodes(vec![node]))
             .await;
         info!("Trashed [{node}]");

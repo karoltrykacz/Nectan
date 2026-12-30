@@ -1,5 +1,14 @@
 [workspace]
-members = ["core", "desktop/explorer", "mobile/rust", "desktop/sender"]
+members = ["core", 
+	"desktop/explorer", 
+	"mobile/rust", 
+	"desktop/sender", 
+	"utils", 
+	"desktop/shared", 
+	"nectan-server", 
+	"utils/zoxide", 
+	"cloud"]
+
 resolver = "3"
 
 [workspace.package]
@@ -21,9 +30,12 @@ strip = true
 debug = false
 
 [profile.release-fast]
+opt-level = 3
 inherits = "release"
 lto = false
 codegen-units = 256 
+strip = false
+debug = true
 
 [profile.release-debug]
 inherits = "release"

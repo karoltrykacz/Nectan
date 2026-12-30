@@ -14,7 +14,7 @@ use std::{
     collections::HashMap,
     ffi::{OsStr, OsString},
 };
-use tracing::{debug, error, info, trace, warn};
+use tracing::{debug, error, trace};
 
 #[derive(Clone)]
 pub struct DirEntry {
