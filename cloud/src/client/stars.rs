@@ -1,4 +1,3 @@
-use crate::api::NECTAN_URL;
 use crate::{
     api::stars::{ListStarredResponse, StarNodeRequest},
     client::CloudClient,
@@ -11,17 +10,7 @@ impl CloudClient {
         r: StarNodeRequest,
     ) -> anyhow::Result<()> {
         trace!("Starring node [{:?}].", r.node);
-        let bearer = self.bearer().await?;
-        let body = postcard::to_allocvec(&r).unwrap();
-
-        self.client
-            .post(format!("{NECTAN_URL}/nodes/star"))
-            .body(body)
-            .bearer_auth(bearer)
-            .send()
-            .await?
-            .error_for_status()?;
-
+        self.post::<_, ()>("nodes/star", &r).await?;
         info!("Starred node.");
         Ok(())
     }
@@ -30,15 +19,6 @@ impl CloudClient {
         &self,
     ) -> anyhow::Result<ListStarredResponse> {
         trace!("Listing starred nodes.");
-        let bearer = self.bearer().await?;
-        let r = self
-            .client
-            .post(format!("{NECTAN_URL}/nodes/starred"))
-            .bearer_auth(bearer)
-            .send()
-            .await?
-            .error_for_status()?;
-        let r = postcard::from_bytes(&r.bytes().await?)?;
-        Ok(r)
+        self.post("nodes/starred", &()).await.map_err(Into::into)
     }
 }

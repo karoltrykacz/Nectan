@@ -13,6 +13,7 @@ pub mod share;
 pub mod shared_drive;
 pub mod stars;
 pub mod stats;
+pub mod sync;
 pub mod uploads;
 pub mod user;
 pub mod versions;

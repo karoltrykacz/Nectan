@@ -14,10 +14,24 @@ use ml_dsa::{MlDsa65, Signer, VerifyingKey};
 use ml_kem::{MlKem1024, kem::EncapsulationKey};
 use serde::{Deserialize, Serialize};
 use serde_with::{Bytes, serde_as};
+use uuid::Uuid;
 
 pub const SEED_LEN: usize = 32;
 pub const SEALED_ACCOUNT_SEED_LEN: usize =
     CHACHA20_NONCE_LEN + 32 + CHACHA20_TAG_LEN;
+
+/// Stable public identifier derived from the registered ML-DSA identity key.
+pub fn user_id(verifying_key: &VerifyingKey<MlDsa65>) -> Uuid {
+    let hash = blake3::derive_key(
+        "nectan-user-id-v1",
+        &verifying_key.encode(),
+    );
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&hash[..16]);
+    bytes[6] = (bytes[6] & 0x0f) | 0x80;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    Uuid::from_bytes(bytes)
+}
 
 #[serde_as]
 #[derive(Debug, Serialize, Deserialize)]
@@ -52,5 +66,24 @@ impl RegisterUserRequest {
         let bytes = postcard::to_allocvec(&payload).unwrap();
         let signature = key.sign(&bytes);
         RegisterUserRequest { payload, signature }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ml_dsa::SigningKey;
+
+    #[test]
+    fn user_id_is_stable_and_identity_specific() {
+        let first = SigningKey::<MlDsa65>::from_seed(&[1; 32].into());
+        let same = SigningKey::<MlDsa65>::from_seed(&[1; 32].into());
+        let second =
+            SigningKey::<MlDsa65>::from_seed(&[2; 32].into());
+
+        let id = user_id(&first.verifying_key());
+        assert_eq!(id, user_id(&same.verifying_key()));
+        assert_ne!(id, user_id(&second.verifying_key()));
+        assert_eq!(id.get_version_num(), 8);
     }
 }

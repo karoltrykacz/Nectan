@@ -8,7 +8,7 @@ use crate::{
             SEALED_ACCOUNT_SEED_LEN,
         },
     },
-    client::{CloudClient, NECTAN_URL},
+    client::{CloudClient, NECTAN_URL, api_client::ApiClient},
     crypto::{PlainKey, SALT_LEN, seal},
     filename::{FileName, PlainText},
     password::Password,
@@ -24,19 +24,11 @@ use ml_kem::{DecapsulationKey, MlKem1024};
 use rand::{Rng, rand_core::UnwrapErr, rngs::SysRng};
 use std::{sync::Arc, time::Duration};
 use tokio::sync::Mutex;
-use tracing::{debug, info, trace, warn};
+use tracing::{debug, info, warn};
 use uuid::Uuid;
 
-pub struct Session {
+struct Session {
     token: Uuid,
-}
-impl Session {
-    pub fn new(token: Uuid) -> Self {
-        Session { token }
-    }
-    fn token(&self) -> Uuid {
-        self.token
-    }
 }
 
 #[derive(Default, Clone)]
@@ -45,8 +37,74 @@ pub struct Auth {
 }
 
 impl Auth {
-    async fn set(&self, s: Session) {
-        *self.inner.lock().await = Some(s);
+    pub(crate) async fn set(&self, token: Uuid) {
+        *self.inner.lock().await = Some(Session { token });
+    }
+
+    pub(crate) async fn bearer(&self) -> Option<Uuid> {
+        self.inner
+            .lock()
+            .await
+            .as_ref()
+            .map(|session| session.token)
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct AuthWorker {
+    task: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+}
+
+impl AuthWorker {
+    fn is_running(&self) -> bool {
+        self.task
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|task| !task.is_finished())
+    }
+
+    fn start(&self, client: Arc<CloudClient>) {
+        let mut task = self.task.lock().unwrap();
+        if task.as_ref().is_some_and(|task| !task.is_finished()) {
+            return;
+        }
+
+        let client = Arc::downgrade(&client);
+        *task = Some(tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(EARLY_AUTH_TTL).await;
+                let mut retry = 0;
+                loop {
+                    let Some(client) = client.upgrade() else {
+                        return;
+                    };
+                    match client.authorize_once().await {
+                        Ok(()) => break,
+                        Err(error) => {
+                            retry += 1;
+                            let delay =
+                                super::api_client::renewal_retry_delay(retry);
+                            warn!(
+                                error = format_args!("{error:#}"),
+                                ?delay,
+                                "auth refresh failed"
+                            );
+                            drop(client);
+                            tokio::time::sleep(delay).await;
+                        }
+                    }
+                }
+            }
+        }));
+    }
+}
+
+impl Drop for AuthWorker {
+    fn drop(&mut self) {
+        if let Some(task) = self.task.get_mut().unwrap().take() {
+            task.abort();
+        }
     }
 }
 
@@ -101,13 +159,11 @@ impl CloudClient {
         let dsa_verifying_key: ml_dsa::VerifyingKey<MlDsa65> =
             dsa_signing_key.verifying_key();
 
-        let client = reqwest::Client::new();
+        let api = ApiClient::new(reqwest::Url::parse(NECTAN_URL)?)?;
 
         // Obtain nonce with keyed blake3 hash. Required to create and seal first root node.
-        let r =
-            client.post(format!("{NECTAN_URL}/nonce")).send().await?;
-        let server_nonce =
-            postcard::from_bytes::<ServerNonce>(&r.bytes().await?)?;
+        let server_nonce: ServerNonce =
+            api.post_public("nonce", &(), false).await?;
 
         // Prepare root node.
         let root_node_id = server_nonce.nonce;
@@ -130,43 +186,40 @@ impl CloudClient {
             root_name,
         };
         let p = RegisterUserRequest::new(&dsa_signing_key, p);
-        let body = postcard::to_allocvec(&p).unwrap();
-
-        let r = client
-            .post(format!("{NECTAN_URL}/register"))
-            .body(body)
-            .send()
-            .await?;
-
-        if !r.status().is_success() {
-            bail!(format!("Register error {}", r.status()))
-        }
-
-        let body = r.bytes().await?;
-        let session_id = postcard::from_bytes::<Uuid>(&body)?;
+        let session_id: Uuid =
+            api.post_public("register", &p, false).await?;
 
         info!("Register email sent. Session id = {session_id}");
         let _ = sent.send(());
 
-        let url = format!(
-            "{NECTAN_URL}/register/poll?session_id={session_id}"
-        );
-
-        loop {
-            let res = client.post(&url).send().await?;
-
-            match res.status() {
-                StatusCode::OK => {
-                    info!("Registered");
-                    break;
+        let path = format!("register/poll?session_id={session_id}");
+        tokio::time::timeout(Duration::from_secs(300), async {
+            let mut retry = 0;
+            loop {
+                match api.post_public_status(&path, &()).await? {
+                    (StatusCode::OK, _) => {
+                        info!("Registered");
+                        return Ok::<(), anyhow::Error>(());
+                    }
+                    (StatusCode::REQUEST_TIMEOUT, retry_after) => {
+                        retry += 1;
+                        let delay = retry_after.unwrap_or_else(|| {
+                            super::api_client::renewal_retry_delay(retry)
+                        });
+                        debug!(
+                            ?delay,
+                            "registration poll timed out; retrying"
+                        );
+                        tokio::time::sleep(delay).await;
+                    }
+                    (status, _) => bail!(
+                        "registration failed with HTTP {status}"
+                    ),
                 }
-                StatusCode::REQUEST_TIMEOUT => {
-                    tracing::info!("Poll timeout, retrying...");
-                    continue;
-                }
-                code => bail!(code),
             }
-        }
+        })
+        .await
+        .context("Registration polling exceeded five minutes")??;
 
         CloudClient::persist_data(
             &dsa_signing_key,
@@ -179,18 +232,9 @@ impl CloudClient {
         Ok(())
     }
 
-    /// Get current auth bearer.
-    pub async fn bearer(&self) -> anyhow::Result<Uuid> {
-        let Some(s) = &*self.auth.inner.lock().await else {
-            bail!("Not authorized")
-        };
-        Ok(s.token())
-    }
-
     /// Call regional cloud opeator to obtain auth bearer.
     async fn authorize_once(&self) -> anyhow::Result<()> {
-        let url = self.url.join("authorize").unwrap();
-        info!("Authorizing client. [{url}].");
+        info!("Authorizing client.");
         let nonce = self
             .obtain_nonce()
             .await
@@ -198,56 +242,32 @@ impl CloudClient {
         let sig =
             self.signing_key.sign(&postcard::to_allocvec(&nonce)?);
 
-        let r = AuthRequest {
+        let request = AuthRequest {
             email: self.email.clone(),
             nonce,
             sig,
         };
-
-        let r_body = postcard::to_allocvec(&r).unwrap();
-        let r = self
-            .client
-            .post(url)
-            .body(r_body)
-            .send()
-            .await?
-            .error_for_status()?;
-
-        let auth =
-            postcard::from_bytes::<AuthResponse>(&r.bytes().await?)?;
-        let s = Session::new(auth.bearer);
-        self.auth.set(s).await;
+        let auth: AuthResponse = self
+            .api
+            .post_public("authorize", &request, false)
+            .await?;
+        self.api.set_bearer(auth.bearer).await;
         info!("Authorized client.");
         Ok(())
     }
 
     pub async fn authorize(self: Arc<Self>) -> anyhow::Result<()> {
+        if self.auth_worker.is_running() {
+            return Ok(());
+        }
         self.authorize_once().await?;
-
-        tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(EARLY_AUTH_TTL).await;
-                trace!("Automatic auth renewal.");
-                while let Err(e) = self.authorize_once().await {
-                    warn!("Auth refresh failed: {e}");
-                    tokio::time::sleep(Duration::from_secs(5)).await;
-                }
-            }
-        });
+        self.auth_worker.start(self.clone());
         Ok(())
     }
 
     /// Get random number from server with keyed hash.
     pub async fn obtain_nonce(&self) -> anyhow::Result<ServerNonce> {
-        let bytes = self
-            .client
-            .post(self.url.join("nonce").unwrap())
-            .send()
-            .await?
-            .error_for_status()?
-            .bytes()
-            .await?;
-        let nonce = postcard::from_bytes(&bytes)?;
+        let nonce = self.api.post_public("nonce", &(), false).await?;
         debug!("Server nonce {nonce:#?}.");
         Ok(nonce)
     }

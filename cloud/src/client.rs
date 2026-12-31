@@ -1,3 +1,5 @@
+mod api_client;
+pub use api_client::HttpError;
 mod auth;
 mod cached_urls;
 mod config;
@@ -12,6 +14,7 @@ pub(crate) mod kms;
 mod links;
 mod nodes;
 mod share;
+mod shared_drives;
 mod stars;
 mod stats;
 mod storage;
@@ -24,11 +27,13 @@ pub(crate) mod upload;
 
 use crate::api::NECTAN_URL;
 use crate::api::versions::NodeVersion;
-use crate::client::auth::Auth;
+use crate::client::api_client::ApiClient;
+use crate::client::auth::AuthWorker;
 use crate::client::cached_urls::CachedUrls;
 use crate::client::config::ClientConfig;
 use crate::client::contacts::Contacts;
 use crate::client::pending_actions::PendingActions;
+use crate::client::shared_drives::DriveKeyCache;
 use crate::client::upload::TRANSFER_WORKERS;
 use crate::database::Database;
 use crate::sparse_file_storage::SparseFileStorage;
@@ -41,7 +46,6 @@ use ml_kem::kem::DecapsulationKey;
 use reqwest::Url;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::Duration;
 use tokio::sync::watch;
 use tokio::sync::{Mutex, Notify, Semaphore};
 use uuid::Uuid;
@@ -66,11 +70,9 @@ pub struct CloudClient {
     d_key: DecapsulationKey<MlKem1024>,
     database: Database,
     // events: LiveEvents,
-    client: reqwest::Client,
+    api: ApiClient,
     root_node_id: Uuid,
-    auth: Auth,
-    /// Operator server url.
-    url: Url,
+    auth_worker: Arc<AuthWorker>,
     config: watch::Sender<ClientConfig>,
     upload_notify: Arc<tokio::sync::Notify>,
     upload_sem: Arc<tokio::sync::Semaphore>,
@@ -80,16 +82,16 @@ pub struct CloudClient {
     pending_actions: PendingActions,
     storage: SparseFileStorage,
     contacts: Contacts,
+    drive_keys: DriveKeyCache,
 }
 
 impl CloudClient {
     pub fn new() -> anyhow::Result<Self> {
-        let client = build_client()?;
         let data = CloudClient::load_data()?;
         let root_cipher =
             ChaChaPoly1305::new(&data.encryption_key.into());
         let database = Database::open_mem()?;
-        let url = data.region.operator_url();
+        let api = ApiClient::new(data.region.operator_url())?;
         // let (events, rx) = LiveEvents::new(&url);
         let config = watch::Sender::new(CloudClient::load_config());
         let upload_notify = Arc::new(Notify::new());
@@ -106,10 +108,9 @@ impl CloudClient {
             email: data.email,
             signing_key,
             d_key,
-            client,
+            api,
             // events,
-            url,
-            auth: Auth::default(),
+            auth_worker: Arc::new(AuthWorker::default()),
             root_cipher,
             database,
             root_node_id: data.root_node_id,
@@ -122,6 +123,7 @@ impl CloudClient {
             pending_actions: PendingActions::new(),
             storage,
             contacts: Contacts::new(),
+            drive_keys: DriveKeyCache::default(),
         })
     }
 
@@ -132,11 +134,4 @@ impl CloudClient {
     pub fn root_cipher(&self) -> &ChaCha20Poly1305 {
         &self.root_cipher
     }
-}
-
-fn build_client() -> anyhow::Result<reqwest::Client> {
-    Ok(reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(3))
-        .timeout(Duration::from_secs(30))
-        .build()?)
 }

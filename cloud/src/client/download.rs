@@ -5,7 +5,7 @@ use crate::{
         uploads::{DownloadRequest, DownloadResponse},
         versions::NodeVersion,
     },
-    client::{CloudClient, upload::temp_path},
+    client::{CloudClient, api_client::HttpError, upload::temp_path},
     crypto::{
         CHACHA20_TAG_LEN, CHUNK_LEN, ENCRYPTED_CHUNK_LEN, Key,
         PlainKey, nonce_from_counter,
@@ -16,7 +16,6 @@ use anyhow::Context;
 use bytes::Bytes;
 use chacha20poly1305::aead::Aead;
 use futures::StreamExt;
-use http::header::RANGE;
 use std::{path::PathBuf, sync::Arc};
 use tokio::io::AsyncWriteExt;
 use tracing::{error, info};
@@ -71,26 +70,12 @@ impl CloudClient {
     }
 
     fn encrypted_chunk_fetcher(&self, url: String) -> ChunkFetcher {
-        let client = self.client.clone();
+        let api = self.api.clone();
         Arc::new(move |offset, len| {
-            let client = client.clone();
+            let api = api.clone();
             let url = url.clone();
             Box::pin(async move {
-                let end = offset + len - 1;
-                let range = format!("bytes={offset}-{end}");
-                let response = client
-                    .get(url)
-                    .header(RANGE, range)
-                    .send()
-                    .await?
-                    .error_for_status()?;
-                let bytes = response.bytes().await?;
-                if bytes.len() as u64 != len {
-                    anyhow::bail!(
-                        "Expected {len} encrypted bytes, got {}",
-                        bytes.len()
-                    );
-                }
+                let bytes = api.get_range(&url, offset, len).await?;
                 Ok(bytes.to_vec())
             })
         })
@@ -191,8 +176,10 @@ impl CloudClient {
         let out_path = temp_path();
         let mut file = tokio::fs::File::create(&out_path).await?;
 
-        let resp =
-            self.client.get(url).send().await?.error_for_status()?;
+        let resp = self
+            .api
+            .send_transfer(self.api.transfer_client().get(url))
+            .await?;
 
         let total = version.size as u64;
 
@@ -204,7 +191,8 @@ impl CloudClient {
 
         let result: anyhow::Result<()> = async {
             while let Some(bytes) = stream.next().await {
-                buf.extend_from_slice(&bytes?);
+                let bytes = bytes.map_err(HttpError::transport)?;
+                buf.extend_from_slice(&bytes);
 
                 while buf.len() as u64 >= ENCRYPTED_CHUNK_LEN {
                     let ct: Vec<u8> = buf
