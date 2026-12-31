@@ -23,11 +23,12 @@ import {
 import {
     WindowBridge,
 } from "../../../shared/window.slint";
-import { Keys } from "../../../shared/keys_shared.slint";
+import { Keys, ShortcutsModal } from "../../../shared/keys_shared.slint";
 import {
     ExplorerBridge,
     ExplorerPaneState,
     View,
+    SortMode,
     EntryType,
     DirEntry,
     ExtBadge,
@@ -39,13 +40,32 @@ import { FilterBridge, FilterPanel } from "../filter.slint";
 import { ContextMenu } from "context_menu.slint";
 
 
+component SortMenuRow inherits MenuRow {
+    in property <SortMode> mode;
+    in property <SortMode> current;
+    in property <bool> ascending;
 
+    selected: root.mode == root.current;
+
+    HorizontalLayout {
+        cross-axis-alignment: center;
+        alignment: end;
+        padding-right: 8px;
+
+        if root.selected: SvgIcon {
+            size: 13px;
+            source: Icons.chevron-left;
+            transform-rotation: root.ascending ? 90deg : -90deg;
+        }
+    }
+}
 
 component TopBar inherits HorizontalLayout {
     in-out property <ExplorerPaneState> state;
 
     callback activate();
     callback toggle-view-mode();
+    callback close-filter();
 
     padding: 12px;
     padding-left: 4px;
@@ -157,6 +177,25 @@ component TopBar inherits HorizontalLayout {
         width: 8px;
     }
 
+    ToggleableIconButton {
+        icon: root.state.view == View.list ? Icons.grid : (root.state.view == View.grid ? Icons.pictures : Icons.list);
+        icon-size: 16px;
+
+        clicked => {
+            if root.state.view == View.list {
+                root.state.view = View.grid;
+            } else if root.state.view == View.grid {
+                root.state.view = View.photos;
+            } else {
+                root.state.view = View.list;
+            }
+        }
+    }
+
+    Rectangle {
+        width: 8px;
+    }
+
     f-btn := ToggleableIconButton {
         icon: Icons.filter;
         icon-size: 16px;
@@ -165,6 +204,94 @@ component TopBar inherits HorizontalLayout {
         clicked => {
             root.activate();
             root.state.filtering = !root.state.filtering;
+            if !root.state.filtering {
+                root.close-filter();
+            }
+        }
+    }
+
+    Rectangle {
+        width: 8px;
+    }
+
+    IconButton {
+        icon: Icons.transfers;
+        icon-size: 16px;
+
+        clicked => {
+            sort-opts.show();
+        }
+
+        sort-opts := MenuPopup {
+            show-on-left: true;
+            show-below: true;
+            width: parent.width;
+            height: parent.height;
+            menu-width: 208px;
+
+            Rectangle {
+                height: 28px;
+                Text {
+                    y: 4px;
+                    x: 8px;
+                    text: @tr("Sort by");
+                    font-size: 13px;
+                    font-weight: 500;
+                    color: Theme.colors.primary-font;
+                }
+            }
+
+            SortMenuRow {
+                text: @tr("Name");
+                icon: Icons.text;
+                mode: SortMode.name;
+                current: root.state.sort-mode;
+                ascending: root.state.sort-ascending;
+                clicked => {
+                    root.activate();
+                    ExplorerBridge.sort(SortMode.name);
+                    sort-opts.close();
+                }
+            }
+
+            SortMenuRow {
+                text: @tr("Size");
+                icon: Icons.text;
+                mode: SortMode.size;
+                current: root.state.sort-mode;
+                ascending: root.state.sort-ascending;
+                clicked => {
+                    root.activate();
+                    ExplorerBridge.sort(SortMode.size);
+                    sort-opts.close();
+                }
+            }
+
+            SortMenuRow {
+                text: @tr("Modified");
+                icon: Icons.text;
+                mode: SortMode.modified;
+                current: root.state.sort-mode;
+                ascending: root.state.sort-ascending;
+                clicked => {
+                    root.activate();
+                    ExplorerBridge.sort(SortMode.modified);
+                    sort-opts.close();
+                }
+            }
+
+            SortMenuRow {
+                text: @tr("Type");
+                icon: Icons.text;
+                mode: SortMode.type;
+                current: root.state.sort-mode;
+                ascending: root.state.sort-ascending;
+                clicked => {
+                    root.activate();
+                    ExplorerBridge.sort(SortMode.type);
+                    sort-opts.close();
+                }
+            }
         }
     }
 
@@ -479,6 +606,47 @@ component RenameModal inherits GeneralModal {
 }
 
 
+component ExplorerSearchBar inherits Rectangle {
+    in property <bool> searching;
+
+    callback started();
+    callback edited(string);
+    callback accepted();
+    callback rejected();
+
+    background: Theme.colors.primary-col;
+    border-radius: 12px;
+    corner-shape: CornerShape.squircle;
+    height: root.searching ? 32px : 0px;
+    opacity: root.searching ? 1.0 : 0.0;
+    clip: true;
+
+    animate height, opacity {
+        duration: Theme.animation-speed;
+        easing: Theme.easing;
+    }
+
+    changed searching => {
+        if root.searching {
+            root.started();
+        }
+    }
+
+    SvgIcon {
+        x: 8px;
+        source: Icons.search;
+        fg: Theme.colors.secondary-font;
+        size: 16px;
+    }
+
+    if root.searching: PlainLineEdit {
+        x: 20px;
+        rejected => { root.rejected(); }
+        edited(query) => { root.edited(query); }
+        accepted => { root.accepted(); }
+    }
+}
+
 export component Explorer inherits Rectangle {
     // Holds cursor position before searching
     property <int> before-search-idx;
@@ -492,6 +660,8 @@ export component Explorer inherits Rectangle {
     border-radius: 12px;
     corner-shape: CornerShape.squircle;
     border-width: 1px;
+    drop-shadow-color: #00000099;
+    drop-shadow-blur: 3px;
 
     function focus-pane() {
         if ExplorerBridge.focused-split != root.split-index {
@@ -503,6 +673,19 @@ export component Explorer inherits Rectangle {
     function activate() {
         root.focus-pane();
         main-fs.focus();
+    }
+
+    function close-filter() {
+        root.state.filtering = false;
+        FilterBridge.clear(root.split-index);
+    }
+
+    function toggle-filter() {
+        if root.state.filtering {
+            root.close-filter();
+        } else {
+            root.state.filtering = true;
+        }
     }
 
     function persist-view() {
@@ -559,6 +742,9 @@ export component Explorer inherits Rectangle {
     property <bool> cursor-pressed;
     property <bool> selecting;
     property <bool> did-select;
+    property <int> press-idx: -1;
+    property <bool> press-control;
+    property <bool> press-shift;
 
     // Sel rectangle
     property <length> sel-x0;
@@ -592,7 +778,13 @@ export component Explorer inherits Rectangle {
         : root.state.view == View.grid ? root.grid-columns : 1;
 
     property <length> alt-scroll-y;
+    property <length> selection-pointer-y;
     property <length> scroll-y: root.state.view == View.list ? list.content-y : root.alt-scroll-y;
+    property <length> content-height: root.state.view == View.list
+        ? root.state.entries.length * root.state.list-height
+        : root.state.view == View.grid
+        ? ceil(root.state.entries.length / root.grid-columns) * root.grid-cell
+        : ceil(root.state.entries.length / root.photos-columns) * (root.photos-cell + root.photos-gap);
     property <View> cur-view: root.state.view;
     changed cur-view => { root.alt-scroll-y = 0px; }
 
@@ -680,6 +872,21 @@ export component Explorer inherits Rectangle {
             root.state.entries.length - 1);
     }
 
+    function scroll-selection-by(delta: length) {
+        let next-y = max(main-fs.height - root.content-height, min(0px, root.scroll-y + delta));
+        root.target-y = next-y;
+        root.alt-scroll-y = next-y;
+        if root.state.view == View.list {
+            list.content-y = next-y;
+        } else if root.state.view == View.grid {
+            grid-view.content-y = next-y;
+        } else {
+            photos-view.content-y = next-y;
+        }
+        root.sel-y1 = root.selection-pointer-y - root.scroll-y;
+        root.drag-update();
+    }
+
     function move-cursor(delta: int) {
         let max-index = root.state.entries.length - 1;
         root.cursor = Math.min(Math.max(root.cursor + delta, 0), max-index);
@@ -759,6 +966,11 @@ export component Explorer inherits Rectangle {
         clear();
     }
 
+    function restore() {
+        ExplorerBridge.restore-items();
+        clear();
+    }
+
     function copy() {
         ExplorerBridge.copy();
         clear();
@@ -794,6 +1006,7 @@ export component Explorer inherits Rectangle {
             state <=> root.state;
             activate => { root.activate(); }
             toggle-view-mode => { root.toggle-view-mode(); }
+            close-filter => { root.close-filter(); }
         }
 
         if root.state.filtering: Rectangle {
@@ -810,49 +1023,38 @@ export component Explorer inherits Rectangle {
                     split-index: root.split-index;
                     state: root.split-index == 0 ? FilterBridge.left : FilterBridge.right;
                     activate => { root.activate(); }
+                    cancel => {
+                        root.close-filter();
+                        root.activate();
+                    }
                 }
             }
         }
 
-        if root.state.searching: Rectangle {
-            height: 32px;
-            background: Theme.colors.primary-col;
-            border-radius: 12px;
-            corner-shape: CornerShape.squircle;
+        ExplorerSearchBar {
+            searching: root.state.searching;
+            started => { root.before-search-idx = root.cursor; }
+            rejected => {
+                main-fs.focus();
+                ExplorerBridge.clear-search();
 
-            init => { root.before-search-idx = root.cursor; }
-
-            SvgIcon {
-                x: 8px;
-                source: Icons.search;
-                fg: Theme.colors.secondary-font;
-                size: 16px;
+                root.state.searching = false;
+                root.cursor = root.before-search-idx;
+                root.select-cursor();
             }
-
-            PlainLineEdit {
-                x: 20px;
-                rejected => {
-                    main-fs.focus();
-                    ExplorerBridge.clear-search();
-
-                    root.state.searching = false;
-                    root.cursor = root.before-search-idx;
-                    root.select-cursor();
-                }
-                edited(query) => {
-                    ExplorerBridge.search-current(query);
-		    // Restore cursor position
-                    root.cursor = 0;
-                    root.select-cursor();
-                }
-                accepted => {
-                    let first = ExplorerBridge.get-first();
-                    debug("Opending first");
-                    root.open-at(first);
-                    main-fs.focus();
-                }
+            edited(query) => {
+                ExplorerBridge.search-current(query);
+                // Restore cursor position
+                root.cursor = 0;
+                root.select-cursor();
+            }
+            accepted => {
+                let first = ExplorerBridge.get-first();
+                root.open-at(first);
+                main-fs.focus();
             }
         }
+
         Rectangle {
             height: root.state.searching ? 8px : 0px;
         }
@@ -923,14 +1125,22 @@ export component Explorer inherits Rectangle {
             KeyBinding {
                 keys: Keys.map.close.keys;
                 activated => {
-                    clear();
+                    if root.state.filtering {
+                        root.close-filter();
+                    } else {
+                        clear();
+                    }
                 }
             }
 
             KeyBinding {
                 keys: Keys.map.close.alt-keys;
                 activated => {
-                    clear();
+                    if root.state.filtering {
+                        root.close-filter();
+                    } else {
+                        clear();
+                    }
                 }
             }
 
@@ -1096,6 +1306,16 @@ export component Explorer inherits Rectangle {
                 activated => {
                     root.state.searching = !root.state.searching;
                 }
+            }
+
+            KeyBinding {
+                keys: Keys.map.filter.keys;
+                activated => { root.toggle-filter(); }
+            }
+
+            KeyBinding {
+                keys: Keys.map.filter.alt-keys;
+                activated => { root.toggle-filter(); }
             }
 
             KeyBinding {
@@ -1296,7 +1516,8 @@ export component Explorer inherits Rectangle {
                 EventResult.reject
             }
 
-            if root.state.view == View.photos: ListView {
+            photos-view := ListView {
+                visible: root.state.view == View.photos;
                 changed content-y => { root.alt-scroll-y = self.content-y; }
 
                 for i in ceil(root.state.entries.length / root.photos-columns): HorizontalLayout {
@@ -1334,16 +1555,17 @@ export component Explorer inherits Rectangle {
                 }
             }
 
-            if root.state.view == View.grid: ScrollView {
-                content-width: root.view-w;
-                content-height: flex.preferred-height;
+            grid-view := ListView {
+                visible: root.state.view == View.grid;
                 changed content-y => { root.alt-scroll-y = self.content-y; }
 
-                flex := FlexboxLayout {
-                    width: root.view-w;
-                    spacing: 0px;
+                for i in ceil(root.state.entries.length / root.grid-columns): HorizontalLayout {
+                    alignment: start;
 
-                    for entry[i] in root.state.entries: Rectangle {
+                    for j in root.grid-columns: Rectangle {
+                        property <int> idx: j + root.grid-columns * i;
+
+                        visible: idx < root.state.entries.length;
                         width: root.grid-cell;
                         height: root.grid-cell;
 
@@ -1352,10 +1574,9 @@ export component Explorer inherits Rectangle {
                             y: 1px;
                             width: parent.width - 2px;
                             height: parent.height - 2px;
-                            background: entry.selected ? Theme.colors.fourth-col
-                                : root.cursor-hover == i ? Theme.colors.third-col : transparent;
+                            background: root.state.entries[idx].selected ? Theme.colors.fourth-col
+                                : root.cursor-hover == idx ? Theme.colors.third-col : transparent;
                             border-radius: 12px;
-                            // border-corner-shape: superellipse(Theme.config.edges-shape);
 
                             VerticalLayout {
                                 padding-top: 12px;
@@ -1364,7 +1585,7 @@ export component Explorer inherits Rectangle {
                                 cross-axis-alignment: center;
 
                                 if ExplorerBridge.display-icons: Image {
-                                    source: entry.preview;
+                                    source: root.state.entries[idx].preview;
                                     image-fit: contain;
                                 }
 
@@ -1375,13 +1596,13 @@ export component Explorer inherits Rectangle {
 
                                     full-name := Text {
                                         visible: false;
-                                        text: entry.name;
+                                        text: root.state.entries[idx].name;
                                         font-size: 0.9rem;
                                         font-weight: 500;
                                     }
 
                                     Text {
-                                        text: ExplorerBridge.truncate-grid-name(entry.name, entry.ext, parent.width, full-name.preferred-width);
+                                        text: ExplorerBridge.truncate-grid-name(root.state.entries[idx].name, root.state.entries[idx].ext, parent.width, full-name.preferred-width);
                                         width: parent.width;
                                         horizontal-alignment: center;
                                         font-size: 0.9rem;
@@ -1391,10 +1612,10 @@ export component Explorer inherits Rectangle {
                                 }
                             }
 
-                            if ExplorerBridge.ext-badges-grid && entry.ext != "": ExtBadge {
+                            if ExplorerBridge.ext-badges-grid && root.state.entries[idx].ext != "": ExtBadge {
                                 x: parent.width - self.width - 8px;
                                 y: ExplorerBridge.ext-badges-icon ? parent.height - 2.2rem - self.height - 6px : 8px;
-                                ext: entry.ext;
+                                ext: root.state.entries[idx].ext;
                             }
                         }
                     }
@@ -1469,84 +1690,121 @@ export component Explorer inherits Rectangle {
                 }
             }
 
-            ov := TouchArea {
+            Timer {
+                interval: 16ms;
+                running: root.selecting && (root.selection-pointer-y < 48px || root.selection-pointer-y > ov.height - 48px);
+                triggered => {
+                    if root.selection-pointer-y < 48px {
+                        root.scroll-selection-by(12px);
+                    } else if root.selection-pointer-y > ov.height - 48px {
+                        root.scroll-selection-by(-12px);
+                    }
+                }
+            }
+
+            item-drag := DragArea {
                 x: 0px;
                 width: root.view-w;
                 height: parent.height;
-                mouse-cursor: self.has-hover && root.cursor-hover >= 0 ? MouseCursor.pointer : MouseCursor.default;
-
-                changed has-hover => {
-                    if !self.has-hover { root.cursor-hover = -2; }
+                enabled: root.cursor-hover >= 0 && root.is-selected(root.cursor-hover);
+                data: ExplorerBridge.make-drag(root.split-index, root.cursor-hover);
+                drag-image: root.cursor-hover >= 0 ? root.state.entries[root.cursor-hover].preview : @image-url("");
+                allow-copy: true;
+                drag-finished => {
+                    root.cursor-pressed = false;
+                    root.press-idx = -1;
+                    root.selecting = false;
                 }
 
-                scroll-event(event) => { root.wheel(event.delta-y) }
+                ov := TouchArea {
+                    x: 0px;
+                    width: parent.width;
+                    height: parent.height;
+                    mouse-cursor: self.has-hover && root.cursor-hover >= 0 ? MouseCursor.pointer : MouseCursor.default;
 
-                pointer-event(event) => {
-                    if event.kind == PointerEventKind.down {
-                        root.activate();
+                    changed has-hover => {
+                        if !self.has-hover { root.cursor-hover = -2; }
                     }
-                    let lx = Math.min(Math.max(self.mouse-x, 0px), self.width);
-                    let ly = Math.min(Math.max(self.mouse-y, 0px), self.height);
-                    let cy = ly - root.scroll-y;
-                    let at = root.hit(self.mouse-x, self.mouse-y - root.scroll-y);
 
-                    if event.kind == PointerEventKind.move {
-                        root.cursor-hover = at >= 0 ? at : -2;
+                    scroll-event(event) => { root.wheel(event.delta-y) }
 
-                        if self.pressed {
-                            root.sel-x1 = lx;
-                            root.sel-y1 = cy;
-
-                            if !root.selecting
-                                && (Math.abs((root.sel-x1 - root.sel-x0) / 1px) > 4
-                                || Math.abs((root.sel-y1 - root.sel-y0) / 1px) > 4) {
-                                root.selecting = true;
-                                root.did-select = true;
-                                ExplorerBridge.begin-drag(root.drag-additive);
-                            }
-                            if root.selecting {
-                                root.drag-update();
-                            }
-                        }
-                    }
-                    if event.kind == PointerEventKind.cancel {
-                        root.selecting = false;
-                        root.cursor-pressed = false;
-                    }
-                    if event.button == PointerEventButton.right && event.kind == PointerEventKind.down {
-                        if at >= 0 {
-                            ctx.empty = false;
-                            if !root.is-selected(at) { root.press(at, false, false); }
-                            else { root.cursor = at; }
-                            ctx.open(self.mouse-x, self.mouse-y, self.width, self.height);
-                        } else {
-                            root.cursor = 0;
-                            ctx.empty = true;
-                            ctx.open(self.mouse-x, self.mouse-y, self.width, self.height);
-                        }
-                    }
-                    if event.button == PointerEventButton.left {
+                    pointer-event(event) => {
                         if event.kind == PointerEventKind.down {
-                            root.press(at, event.modifiers.control, event.modifiers.shift);
-                            root.cursor-pressed = true;
-                            root.drag-additive = event.modifiers.control;
-                            root.sel-x0 = lx;
-                            root.sel-y0 = cy;
-                            root.sel-x1 = lx;
-                            root.sel-y1 = cy;
-                            root.selecting = false;
-                            root.did-select = false;
+                            root.activate();
                         }
-                        if event.kind == PointerEventKind.up {
+                        let lx = Math.min(Math.max(self.mouse-x, 0px), self.width);
+                        let ly = Math.min(Math.max(self.mouse-y, 0px), self.height);
+                        let cy = ly - root.scroll-y;
+                        root.selection-pointer-y = ly;
+                        let at = root.hit(self.mouse-x, self.mouse-y - root.scroll-y);
+
+                        if event.kind == PointerEventKind.move {
+                            root.cursor-hover = at >= 0 ? at : -2;
+
+                            if self.pressed {
+                                root.sel-x1 = lx;
+                                root.sel-y1 = cy;
+
+                                if !root.selecting
+                                    && (Math.abs((root.sel-x1 - root.sel-x0) / 1px) > 4
+                                    || Math.abs((root.sel-y1 - root.sel-y0) / 1px) > 4) {
+                                    root.selecting = true;
+                                    root.did-select = true;
+                                    ExplorerBridge.begin-drag(root.drag-additive);
+                                }
+                                if root.selecting {
+                                    root.drag-update();
+                                }
+                            }
+                        }
+                        if event.kind == PointerEventKind.cancel {
                             root.selecting = false;
                             root.cursor-pressed = false;
+                            root.press-idx = -1;
+                        }
+                        if event.button == PointerEventButton.right && event.kind == PointerEventKind.down {
+                            if at >= 0 {
+                                ctx.empty = false;
+                                if !root.is-selected(at) { root.press(at, false, false); }
+                                else { root.cursor = at; }
+                                ctx.open(self.mouse-x, self.mouse-y, self.width, self.height);
+                            } else {
+                                root.cursor = 0;
+                                ctx.empty = true;
+                                ctx.open(self.mouse-x, self.mouse-y, self.width, self.height);
+                            }
+                        }
+                        if event.button == PointerEventButton.left {
+                            if event.kind == PointerEventKind.down {
+                                root.press-idx = at;
+                                root.press-control = event.modifiers.control;
+                                root.press-shift = event.modifiers.shift;
+                                root.cursor-pressed = true;
+                                root.drag-additive = event.modifiers.control;
+                                root.sel-x0 = lx;
+                                root.sel-y0 = cy;
+                                root.sel-x1 = lx;
+                                root.sel-y1 = cy;
+                                root.selecting = false;
+                                root.did-select = false;
+                            }
+                            if event.kind == PointerEventKind.up {
+                                root.selecting = false;
+                                root.cursor-pressed = false;
+                            }
                         }
                     }
-                }
-                clicked => { main-fs.focus(); }
-                double-clicked => {
-                    if !root.did-select {
-                        root.open-at(root.hit(self.mouse-x, self.mouse-y - root.scroll-y));
+                    clicked => {
+                        if !root.did-select {
+                            root.press(root.press-idx, root.press-control, root.press-shift);
+                        }
+                        root.press-idx = -1;
+                        main-fs.focus();
+                    }
+                    double-clicked => {
+                        if !root.did-select {
+                            root.open-at(root.hit(self.mouse-x, self.mouse-y - root.scroll-y));
+                        }
                     }
                 }
             }
@@ -1565,6 +1823,7 @@ export component Explorer inherits Rectangle {
                     else if id == "copy" { root.copy(); }
                     else if id == "cut" { root.cut(); }
                     else if id == "trash" { root.trash(); }
+                    else if id == "restore" { root.restore(); }
                     else if id == "delete-permanently" { root.delete-permanently(); }
                     else if id == "compress" {
                         root.state.compressing = true;

@@ -23,6 +23,8 @@ import {
     SvgIcon,
     SettingsRow,
     SettingsPage,
+    Dropdown,
+    PrimarySmallButton,
 } from "../../shared/elements.slint";
 import { WindowBridge } from "../../shared/window.slint";
 import {
@@ -37,6 +39,7 @@ import { Icons } from "../../shared/icons.slint";
 import { ExplorerBridge, ExtBadge } from "explorer/bridge.slint";
 import { SetTerminalCommandBridge } from "terminal.slint";
 import { ColorPicker } from "../../shared/color_picker.slint";
+import { DropDownOption } from "../../shared/dropdown.slint";
 
 export struct ExtBadgeColor { ext: string, colors: [color] }
 
@@ -44,13 +47,14 @@ export struct ExtBadgeColor { ext: string, colors: [color] }
 export global SettingsBridge {
 
     in-out property <bool> font-modal;
-    in-out property <bool> icons-config;
 
     in-out property <bool> open;
     in-out property <int> active-tab: 0;
     in-out property <int> selected-row: -1;
 
     in-out property <float> thumbnails-cache;
+
+    in-out property <bool> cloud-rename-conflict-open;
 
     in-out property <bool> show-extensions: true;
     in-out property <bool> display-icons;
@@ -64,7 +68,7 @@ export global SettingsBridge {
     in-out property <bool> ext-badges-config-on;
     in-out property <[ExtBadgeColor]> ext-badge-colors;
 
-    property <int> tab-count: 7;
+    property <int> tab-count: 10;
 
     pure callback map-thumbnails-cache-size(float) -> string;
     pure callback set-thumbnails-cache-size(float);
@@ -83,10 +87,45 @@ export global SettingsBridge {
     callback change-default-dir();
     callback bind-global-shortcut();
     callback open-gallery();
+    callback email-support();
+    callback open-logs();
 
     callback open-zoxide-github();
+
+    in-out property <bool> versioning-config;
+
+    in-out property <bool> change-email;
+
+    in-out property <bool> change-password;
+
+    in-out property <bool> export-keys;
+
+    in-out property <bool> give-feedback;
+
     in-out property <bool> update-zoxide;
     callback toggle-update-zoxide();
+
+    in-out property <bool> exit-to-tray;
+    callback toggle-exit-to-tray();
+
+    in-out property <bool> username-modal;
+    in-out property <string> default-download-dir;
+    in-out property <bool> self-accept-nearby;
+    in-out property <bool> notifications-enabled;
+    in-out property <bool> speed-limit-on;
+    in-out property <float> speed-limit;
+    callback change-username(string);
+    callback toggle_accept_nearby();
+    callback toggle-notifications();
+    callback confirm-speed-limit(bool, float);
+
+    in-out property <bool> self-accept-favourites;
+    in-out property <bool> speed-limits-on;
+    in-out property <bool> speed-limits-config;
+    in-out property <float> upload-limit;
+    in-out property <float> download-limit;
+    callback toggle_accept_favourites();
+    callback confirm-limits(bool, float, float);
 
     pure callback format-speed(float) -> string;
 
@@ -99,12 +138,287 @@ export global SettingsBridge {
     }
 }
 
+component FilenameConflictsHelp inherits GeneralModal {
 
+    on-enter => {}
+
+    Rectangle {
+
+        width: min(520px, parent.width - 80px);
+        height: min(256px, parent.height - 80px);
+        drop-shadow-color: #00000099;
+        drop-shadow-blur: 28px;
+        background: Theme.colors.primary-col;
+        border-radius: 24px;
+        corner-shape: CornerShape.squircle;
+        border-width: 1px;
+        border-color: Theme.colors.border-col;
+        clip: true;
+
+        VerticalLayout {
+            padding: 20px;
+            padding-top: 14px;
+
+            Text {
+                text: @tr("Filename conflicts");
+                font-size: 20px;
+                color: Theme.colors.primary-font;
+                font-weight: 600;
+            }
+
+            Rectangle {
+                height: 4px;
+            }
+
+            Text {
+                text: @tr("If you try to upload file with name that already exsits, Nectan will:");
+                font-size: 14px;
+                color: Theme.colors.primary-font;
+                wrap: word-wrap;
+                font-weight: 500;
+            }
+
+            Rectangle {
+                height: 20px;
+            }
+
+            Text {
+                text: @tr("a) Rename file");
+                font-size: 14px;
+                color: Theme.colors.primary-font;
+                wrap: word-wrap;
+                font-weight: 500;
+            }
+
+            Rectangle {
+                height: 2px;
+            }
+
+            Text {
+                text: @tr("Create new file with number appeded to name. For example:  photo(1).png");
+                font-size: 13px;
+                color: Theme.colors.secondary-font;
+                wrap: word-wrap;
+                font-weight: 400;
+            }
+
+            Rectangle {
+                height: 20px;
+            }
+
+            Text {
+                text: @tr("b) Create new version");
+                font-size: 14px;
+                color: Theme.colors.primary-font;
+                wrap: word-wrap;
+                font-weight: 500;
+            }
+
+            Rectangle {
+                height: 2px;
+            }
+
+            Text {
+                text: @tr("Create new version of that file.");
+                font-size: 13px;
+                color: Theme.colors.primary-font;
+                wrap: word-wrap;
+                font-weight: 400;
+            }
+
+            Rectangle { }
+
+            PrimaryButton {
+                cross-axis-self-alignment: end;
+                text: @tr("Ok");
+                clicked => { root.on-close(); }
+            }
+        }
+    }
+}
+
+
+component ChangePassword inherits GeneralModal {
+    property <string> new-password;
+
+    function save() {
+        // Theme.config.font = new-font;
+        // Theme.config-changed();
+        // root.on-close();
+    }
+
+    on-enter => {}
+
+    Rectangle {
+
+        width: min(520px, parent.width - 80px);
+        height: min(256px, parent.height - 80px);
+        drop-shadow-color: #00000099;
+        drop-shadow-blur: 28px;
+        background: Theme.colors.primary-col;
+        border-radius: 24px;
+        corner-shape: CornerShape.squircle;
+        border-width: 1px;
+        border-color: Theme.colors.border-col;
+        clip: true;
+
+        VerticalLayout {
+            padding: 20px;
+            padding-top: 14px;
+
+            VerticalLayout {
+                spacing: 4px;
+                alignment: start;
+                Text {
+                    text: @tr("Change password");
+                    font-size: 20px;
+                    color: Theme.colors.primary-font;
+                    font-weight: 600;
+                }
+
+                VerticalLayout {
+                    alignment: start;
+                    Text {
+                        wrap: word-wrap;
+                        text: @tr("");
+                        font-size: 13px;
+                        color: Theme.colors.secondary-font;
+                    }
+                }
+            }
+
+            Rectangle { }
+
+            Rectangle {
+                border-radius: 8px;
+                background: Theme.colors.third-col;
+                height: 32px;
+                VerticalLayout {
+                    PlainLineEdit {
+                        input-text <=> new-password;
+                        placeholder-text: @tr("you@example.com");
+                        rejected => { root.on-close(); }
+                        accepted => { save(); }
+                    }
+                }
+            }
+
+            Rectangle { }
+
+            HorizontalLayout {
+                Switch { }
+
+                Text {
+                    text: @tr("Log out on all devices.");
+                }
+
+                Rectangle { }
+
+                PrimaryButton {
+                    text: @tr("Change");
+                    image: Icons.edit;
+                    clicked => { save(); }
+                }
+            }
+        }
+    }
+}
+
+component ChangeEmail inherits GeneralModal {
+    property <string> new-email;
+
+    function save() {
+        // Theme.config.font = new-font;
+        // Theme.config-changed();
+        // root.on-close();
+    }
+
+    on-enter => {}
+
+    Rectangle {
+
+        width: min(520px, parent.width - 80px);
+        height: min(256px, parent.height - 80px);
+        drop-shadow-color: #00000099;
+        drop-shadow-blur: 28px;
+        background: Theme.colors.primary-col;
+        border-radius: 24px;
+        corner-shape: CornerShape.squircle;
+        border-width: 1px;
+        border-color: Theme.colors.border-col;
+        clip: true;
+
+        VerticalLayout {
+            padding: 20px;
+            padding-top: 14px;
+
+            VerticalLayout {
+                spacing: 4px;
+                alignment: start;
+                Text {
+                    text: @tr("Change email");
+                    font-size: 20px;
+                    color: Theme.colors.primary-font;
+                    font-weight: 600;
+                }
+
+                VerticalLayout {
+                    alignment: start;
+                    Text {
+                        wrap: word-wrap;
+                        text: @tr("Use fc-list : family to see the installed fonts.\nWarning! Font names are case-sensitive.");
+                        font-size: 13px;
+                        color: Theme.colors.secondary-font;
+                    }
+                }
+            }
+
+            Rectangle { }
+
+            Rectangle {
+                border-radius: 8px;
+                background: Theme.colors.third-col;
+                height: 32px;
+                VerticalLayout {
+                    PlainLineEdit {
+                        input-text <=> new-email;
+                        placeholder-text: @tr("you@example.com");
+                        rejected => { root.on-close(); }
+                        accepted => { save(); }
+                    }
+                }
+            }
+
+            Rectangle { }
+
+            PrimaryButton {
+                cross-axis-self-alignment: end;
+                text: @tr("Change");
+                image: Icons.edit;
+                clicked => { save(); }
+            }
+        }
+    }
+}
 
 component General inherits SettingsPage {
 
     title: @tr("General");
-    row-count: 6;
+    row-count: 7;
+
+    SettingsRow {
+        title: @tr("Username");
+        subtitle: WindowBridge.username;
+        PrimaryButton {
+            text: @tr("Change");
+            clicked => { SettingsBridge.username-modal = true; }
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: Theme.colors.fourth-col.with-alpha(0.5);
+    }
 
     SettingsRow {
         z: 1;
@@ -120,15 +434,16 @@ component General inherits SettingsPage {
     }
 
     SettingsRow {
-        idx: 2;
-        title: @tr("Community");
-        subtitle: @tr("Join Nectan discord server.");
+        idx: 3;
+        title: @tr("Source code");
+        subtitle: @tr("Open GitHub.");
 
         PrimaryButton {
-            text: @tr("Join");
+            text: @tr("Open");
+            image: Icons.github;
 
             clicked => {
-                WindowBridge.join_discord();
+                WindowBridge.open_github();
             }
         }
     }
@@ -140,15 +455,12 @@ component General inherits SettingsPage {
 
     SettingsRow {
         idx: 3;
-        title: @tr("Source code");
-        subtitle: @tr("Open GitHub.");
+        title: @tr("Exit to tray");
+        subtitle: @tr("Keeps application in tray.");
 
-        PrimaryButton {
-            text: @tr("Open");
-
-            clicked => {
-                WindowBridge.open_github();
-            }
+        Switch {
+            checked <=> SettingsBridge.exit-to-tray;
+            toggled(on) => { SettingsBridge.toggle-exit-to-tray(); }
         }
     }
 }
@@ -580,19 +892,90 @@ component Clipboard inherits SettingsPage {
     }
 }
 
+component Help inherits SettingsPage {
+    title: @tr("Help");
+
+    SettingsRow {
+        title: @tr("Support");
+        subtitle: @tr("support@nectan.co");
+
+        PrimaryButton {
+            image: Icons.email;
+            text: @tr("Email");
+            clicked => {
+                SettingsBridge.email-support();
+            }
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: Theme.colors.fourth-col.with-alpha(0.5);
+    }
+
+    SettingsRow {
+        title: @tr("Give Feedback");
+        subtitle: @tr("Send message directly to Nectan team.");
+
+        PrimaryButton {
+            image: Icons.edit;
+            text: @tr("Write");
+            clicked => {
+                SettingsBridge.email-support();
+            }
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: Theme.colors.fourth-col.with-alpha(0.5);
+    }
+
+    SettingsRow {
+        title: @tr("View logs");
+        subtitle: @tr("Share with support when something goes wrong.");
+
+        PrimaryButton {
+            text: @tr("Open");
+            image: Icons.text;
+
+            clicked => {
+                SettingsBridge.open-logs();
+            }
+        }
+    }
+}
+
 component Cloud inherits SettingsPage {
     title: @tr("Cloud");
     row-count: 5;
 
     SettingsRow {
         title: @tr("Connect cloud account");
-        subtitle: @tr("Sign in to your cloud");
+        subtitle: @tr("Sign in to your cloud.");
 
         PrimaryButton {
             text: @tr("Sing in");
             clicked => {
 		    // Cloud sing in
 	    }
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: Theme.colors.fourth-col.with-alpha(0.5);
+    }
+
+    SettingsRow {
+        title: @tr("Mounts");
+        subtitle: @tr("Configure mount points.");
+        PrimaryButton {
+            image: Icons.server;
+            text: @tr("Configure");
+            clicked => {
+                SettingsBridge.open-zoxide-github();
+            }
         }
     }
 
@@ -612,7 +995,427 @@ component Cloud inherits SettingsPage {
             }
         }
     }
+
+    Rectangle {
+        height: 1px;
+        background: Theme.colors.fourth-col.with-alpha(0.5);
+    }
+
+    SettingsRow {
+        title: @tr("Versioning");
+        subtitle: @tr("Configure file versioning.");
+
+        PrimaryButton {
+            image: Icons.edit;
+            text: @tr("Configure");
+            clicked => {
+                SettingsBridge.versioning-config = true;
+            }
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: Theme.colors.fourth-col.with-alpha(0.5);
+    }
+
+    SettingsRow {
+        title: @tr("Hash before uploading");
+        subtitle: @tr("Hash file before uploading.");
+
+        Switch { }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: Theme.colors.fourth-col.with-alpha(0.5);
+    }
+
+    SettingsRow {
+        title: @tr("Filename conflict");
+        subtitle: @tr("Change filename conflict behaviour.");
+        z: 1;
+
+        HorizontalLayout {
+
+            spacing: 12px;
+            cross-axis-alignment: center;
+
+            IconButton {
+                icon: Icons.help;
+                fg: self.hovered ? Theme.colors.primary-font : Theme.colors.third-font;
+                icon-size: 16px;
+
+                clicked => { SettingsBridge.cloud-rename-conflict-open = true; }
+            }
+
+            Dropdown {
+                z: 1;
+                property <[DropDownOption]> policy-options: 
+	    [{ code: "rename", name: "Rename" }, { code: "version", name:"New version" }];
+
+                width: 196px;
+                options: policy-options;
+                current: 0;
+
+                selected(idx) => {
+                    debug("selected");
+                    self.expanded = false;
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: Theme.colors.fourth-col.with-alpha(0.5);
+    }
+
+    SettingsRow {
+        title: @tr("Recovery key");
+        subtitle: @tr("Export recovery key.");
+
+        PrimaryButton {
+            image: Icons.downloads;
+            text: @tr("Export");
+            clicked => {
+                SettingsBridge.export-keys = true;
+            }
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: Theme.colors.fourth-col.with-alpha(0.5);
+    }
+
+    SettingsRow {
+        title: @tr("Change email");
+        subtitle: @tr("nectan@nectan.co");
+
+        PrimaryButton {
+            image: Icons.edit;
+            text: @tr("Change");
+            clicked => {
+                SettingsBridge.change-email = true;
+            }
+        }
+    }
 }
+
+component Notifications inherits SettingsPage {
+    title: @tr("Notifications");
+    row-count: 1;
+
+    SettingsRow {
+        title: @tr("Enable notifications");
+        subtitle: @tr("Show connection, device, message, and transfer notifications.");
+        Switch {
+            checked <=> SettingsBridge.notifications-enabled;
+            toggled => { SettingsBridge.toggle-notifications(); }
+        }
+    }
+}
+
+component Transfers inherits SettingsPage {
+    title: @tr("Transfers");
+    row-count: 3;
+
+    SettingsRow {
+        idx: 5;
+        title: @tr("Default download destination");
+        subtitle: SettingsBridge.default-download-dir;
+        PrimaryButton {
+            text: @tr("Change");
+            clicked => { SettingsBridge.change-default-dir(); }
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: Theme.colors.fourth-col.with-alpha(0.5);
+    }
+
+    SettingsRow {
+        title: @tr("Auto-accept nearby");
+        subtitle: @tr("Automatically accept transfers from nearby devices.");
+        Switch {
+            checked <=> SettingsBridge.self-accept-nearby;
+            toggled => {
+                SettingsBridge.toggle_accept_nearby();
+            }
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: Theme.colors.fourth-col.with-alpha(0.5);
+    }
+
+    SettingsRow {
+        idx: 2;
+        title: @tr("Speed limit");
+        subtitle: SettingsBridge.speed-limit-on ? SettingsBridge.format-speed(SettingsBridge.speed-limit) : @tr("Unlimited");
+
+        HorizontalLayout {
+            spacing: 12px;
+            cross-axis-alignment: center;
+
+            Slider {
+                width: 120px;
+                value <=> SettingsBridge.speed-limit;
+                released => {
+                    SettingsBridge.confirm-speed-limit(true, SettingsBridge.speed-limit);
+                }
+            }
+
+            Switch {
+                checked <=> SettingsBridge.speed-limit-on;
+                toggled(enabled) => {
+                    SettingsBridge.confirm-speed-limit(enabled, SettingsBridge.speed-limit);
+                }
+            }
+        }
+    }
+}
+
+component SpeedLimitsConfig inherits GeneralModal {
+
+    on-close => {
+        root.restore-focus();
+        SettingsBridge.speed-limits-config = false;
+    }
+
+    on-enter => {
+        root.restore-focus();
+        SettingsBridge.speed-limits-config = false;
+        SettingsBridge.confirm-limits(true, SettingsBridge.upload-limit, SettingsBridge.download-limit);
+    }
+
+    init => { self.focus(); }
+
+    Rectangle {
+
+        width: min(520px, parent.width - 80px);
+        height: min(256px, parent.height - 80px);
+        drop-shadow-color: #00000099;
+        drop-shadow-blur: 28px;
+        background: Theme.colors.primary-col;
+        corner-shape: CornerShape.squircle;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: Theme.colors.border-col;
+        clip: true;
+
+        TouchArea {
+            clicked => {}
+        }
+
+        VerticalLayout {
+            padding: 20px;
+            padding-top: 16px;
+
+            Text {
+                text: @tr("Change limits");
+                font-size: 20px;
+                color: Theme.colors.primary-font;
+                font-weight: 600;
+            }
+
+            Rectangle {
+                height: 32px;
+            }
+
+            VerticalLayout {
+                alignment: start;
+                spacing: 8px;
+
+                HorizontalLayout {
+
+                    SvgIcon {
+                        source: Icons.uploads;
+                        size: 14px;
+                    }
+
+                    Rectangle {
+                        width: 8px;
+                    }
+
+                    Text {
+                        text: @tr("Upload");
+                        color: Theme.colors.primary-font;
+                        font-size: 13px;
+                        font-weight: 600;
+                    }
+
+                    Text {
+                        text: SettingsBridge.format-speed(SettingsBridge.upload-limit);
+                        color: Theme.colors.primary-font;
+                        horizontal-alignment: end;
+                        font-size: 13px;
+                        font-weight: 500;
+                    }
+                }
+
+                Slider {
+                    value <=> SettingsBridge.upload-limit;
+                }
+            }
+
+            Rectangle {
+                height: 20px;
+            }
+
+            VerticalLayout {
+                alignment: start;
+                spacing: 8px;
+
+                HorizontalLayout {
+                    SvgIcon {
+                        source: Icons.downloads;
+                        size: 14px;
+                    }
+
+                    Rectangle {
+                        width: 8px;
+                    }
+
+                    Text {
+                        text: @tr("Download");
+                        color: Theme.colors.primary-font;
+                        font-size: 13px;
+                        font-weight: 600;
+                    }
+
+                    Text {
+                        text: SettingsBridge.format-speed(SettingsBridge.download-limit);
+                        color: Theme.colors.primary-font;
+                        horizontal-alignment: end;
+                        font-size: 13px;
+                        font-weight: 500;
+                    }
+                }
+
+                Slider {
+                    value <=> SettingsBridge.download-limit;
+                }
+            }
+
+            Rectangle {
+                height: 20px;
+            }
+
+            PrimaryButton {
+                cross-axis-self-alignment: end;
+                text: @tr("Save");
+                image: Icons.save;
+
+                clicked => {
+                    root.restore-focus();
+                    SettingsBridge.speed-limits-config = false;
+                    SettingsBridge.confirm-limits(true, SettingsBridge.upload-limit, SettingsBridge.download-limit);
+                }
+            }
+        }
+    }
+}
+
+
+component ChangeUsernameModal inherits GeneralModal {
+    property <string> new-username: WindowBridge.username;
+
+    function save() {
+        WindowBridge.change-username(new-username);
+        root.on-close();
+    }
+
+    on-close => {
+        root.restore-focus();
+        SettingsBridge.username-modal = false;
+    }
+
+    on-enter => { save(); }
+
+    Rectangle {
+
+        width: min(520px, parent.width - 80px);
+        height: min(256px, parent.height - 80px);
+        drop-shadow-color: #00000099;
+        drop-shadow-blur: 28px;
+        background: Theme.colors.primary-col;
+        border-radius: 24px;
+        corner-shape: CornerShape.squircle;
+        border-width: 1px;
+        border-color: Theme.colors.border-col;
+        clip: true;
+
+        TouchArea {
+            clicked => {}
+        }
+
+        VerticalLayout {
+            padding: 20px;
+            padding-top: 14px;
+
+            VerticalLayout {
+                spacing: 4px;
+                alignment: start;
+                Text {
+                    text: @tr("Change username");
+                    font-size: 20px;
+                    color: Theme.colors.primary-font;
+                    font-weight: 600;
+                }
+
+                Text {
+                    wrap: word-wrap;
+                    text: @tr("New username will be visible to other devices after app restart.");
+                    font-size: 13px;
+                    color: Theme.colors.secondary-font;
+                }
+            }
+
+            Rectangle { }
+
+            Rectangle {
+                border-radius: 8px;
+                background: Theme.colors.third-col;
+                VerticalLayout {
+                    PlainLineEdit {
+                        input-text <=> root.new-username;
+                        placeholder-text: @tr("Enter username");
+                        accepted => { root.restore-focus(); save(); }
+                        rejected => { root.on-close(); }
+                    }
+                }
+            }
+
+            Rectangle { }
+
+            HorizontalLayout {
+                alignment: end;
+                PrimaryButton {
+                    text: @tr("Cancel");
+                    alt: true;
+                    clicked => {
+                        SettingsBridge.username-modal = false;
+                    }
+                }
+
+                Rectangle {
+                    width: 12px;
+                }
+
+                PrimaryButton {
+                    text: @tr("Save");
+                    image: Icons.save;
+                    clicked => { save(); }
+                }
+            }
+        }
+    }
+}
+
 
 component Gallery inherits SettingsPage {
     title: @tr("Gallery");
@@ -778,6 +1581,12 @@ component Shortcuts inherits SettingsPage {
                     title: @tr("Search recursively"),
                     keys: m.search-recursively.keys,
                     alt_keys: m.search-recursively.alt-keys
+                },
+                {
+                    id: "filter",
+                    title: @tr("Toggle filter"),
+                    keys: m.filter.keys,
+                    alt_keys: m.filter.alt-keys
                 },
                 { id: "ripgrep", title: "Ripgrep", keys: m.ripgrep.keys, alt_keys: m.ripgrep.alt-keys },
                 { id: "copy", title: @tr("Copy"), keys: m.copy.keys, alt_keys: m.copy.alt-keys },
@@ -1186,10 +1995,34 @@ export component Settings inherits GeneralModal {
 
                     SettingsTab {
                         tab-idx: 6;
+                        tab-name: @tr("Transfers");
+                        active-tab <=> SettingsBridge.active-tab;
+                        icon-size: 14px;
+                        icon: Icons.transfers;
+                    }
+
+                    SettingsTab {
+                        tab-idx: 7;
+                        tab-name: @tr("Notifications");
+                        active-tab <=> SettingsBridge.active-tab;
+                        icon-size: 14px;
+                        icon: Icons.bell;
+                    }
+
+                    SettingsTab {
+                        tab-idx: 8;
                         tab-name: @tr("Zoxide");
                         active-tab <=> SettingsBridge.active-tab;
                         icon-size: 14px;
                         icon: Icons.terminal;
+                    }
+
+                    SettingsTab {
+                        tab-idx: 9;
+                        tab-name: @tr("Help");
+                        active-tab <=> SettingsBridge.active-tab;
+                        icon-size: 14px;
+                        icon: Icons.help;
                     }
                 }
 
@@ -1210,9 +2043,17 @@ export component Settings inherits GeneralModal {
 
                 if SettingsBridge.active-tab == 5: Gallery { }
 
-                if SettingsBridge.active-tab == 6: Zoxide { }
+                if SettingsBridge.active-tab == 6: Transfers { }
+
+                if SettingsBridge.active-tab == 7: Notifications { }
+
+                if SettingsBridge.active-tab == 8: Zoxide { }
+
+                if SettingsBridge.active-tab == 9: Help { }
             }
         }
+
+        if SettingsBridge.username-modal: ChangeUsernameModal { }
 
         if SettingsBridge.font-modal: FontModal {
             on-close => {
@@ -1229,18 +2070,65 @@ export component Settings inherits GeneralModal {
             }
         }
 
-        // if SettingsBridge.icons-config: IconsEditor {
-        //     on-close => {
-        //         fs.focus();
-        //         SettingsBridge.icons-config = false;
-        //     }
-        // }
-
         if SettingsBridge.ext-badges-config-on: ExtBadgesConfig {
             on-close => {
                 fs.focus();
                 SettingsBridge.ext-badges-config-on = false;
             }
         }
+
+        if SettingsBridge.versioning-config: ExtBadgesConfig {
+            on-close => {
+                fs.focus();
+                SettingsBridge.versioning-config = false;
+            }
+        }
+
+        if SettingsBridge.export-keys: ExtBadgesConfig {
+            on-close => {
+                fs.focus();
+                SettingsBridge.export-keys = false;
+            }
+        }
+
+        if SettingsBridge.change-email: ChangeEmail {
+            on-close => {
+                fs.focus();
+                SettingsBridge.change-email = false;
+            }
+        }
+
+        if SettingsBridge.change-email: ChangePassword {
+            on-close => {
+                fs.focus();
+                SettingsBridge.change-email = false;
+            }
+        }
+
+        if SettingsBridge.cloud-rename-conflict-open: FilenameConflictsHelp {
+            on-close => {
+                fs.focus();
+                SettingsBridge.cloud-rename-conflict-open = false;
+            }
+        }
     }
 }
+
+    // Rectangle {
+    //     height: 1px;
+    //     background: Theme.colors.fourth-col.with-alpha(0.5);
+    // }
+    //
+    // SettingsRow {
+    //     idx: 2;
+    //     title: @tr("Community");
+    //     subtitle: @tr("Join Nectan discord server.");
+    //
+    //     PrimaryButton {
+    //         text: @tr("Join");
+    //
+    //         clicked => {
+    //             WindowBridge.join_discord();
+    //         }
+    //     }
+    // }

@@ -25,6 +25,7 @@ import {
     CommandItem,
 } from "command.slint";
 import { SettingsBridge, Settings } from "settings.slint";
+import { NectanTray } from "tray.slint";
 import { ErrorModal, Error } from "../../shared/error_modal.slint";
 import {
     WindowBridge,
@@ -67,6 +68,25 @@ import { VideoPlayer } from "video.slint";
 import { ImageViewer } from "image.slint";
 import { ShareModalBridge, ShareModal } from "share_modal.slint";
 import { MaterializingBridge, MaterializingModal } from "materializing.slint";
+import {
+    VersionHistoryBridge,
+    Version,
+    VersionHistoryModal,
+} from "version_history.slint";
+import {
+    OutcomingTransferModal,
+    TextMessageEditor,
+    IncomingTransferOfferModal,
+    IncomingTransferOfferBridge,
+    IncomingTransferOffer,
+    OutcomingTransferModalBridge,
+    OfferEntry,
+    SendModalState,
+} from "../../shared/transfer_offer_modal.slint";
+import { DeviceItem, DeviceStatus, DevicesBridge } from "devices.slint";
+import { SelectTypeModal, SenderBridge } from "sender.slint";
+import { ActivityLogBridge, ActivityLogModal } from "activity_log.slint";
+import { HelpModal, HelpBridge } from "help.slint";
 
 export {
     Keys,
@@ -84,6 +104,7 @@ export {
     CommandItem,
     FilterBridge,
     FilterState,
+    Version,
     GalleryImage,
     FilterOption,
     HasherBridge,
@@ -103,6 +124,19 @@ export {
     EssentialTileData,
     NotificationsBridge,
     SetTerminalCommandBridge,
+    VersionHistoryBridge,
+    NectanTray,
+    ShareModalBridge,
+    DeviceItem,
+    DeviceStatus,
+    DevicesBridge,
+    SenderBridge,
+    OfferEntry,
+    SendModalState,
+    IncomingTransferOfferBridge,
+    IncomingTransferOffer,
+    OutcomingTransferModalBridge,
+    ActivityLogBridge,
 }
 export global Api {
     pure callback make-data() -> data-transfer;
@@ -312,9 +346,12 @@ export component App inherits Window {
 
     property <bool> any-modal-open: SettingsBridge.open
         || WindowBridge.nectan-modal-open
+        || HelpBridge.open
         || CommandBridge.open
         || WindowBridge.welcome-open
         || Error.open
+        || VersionHistoryBridge.open
+        || ActivityLogBridge.open
         || Theme.theme-selector;
 
     changed any-modal-open => {
@@ -355,16 +392,24 @@ export component App inherits Window {
 
         if ShareModalBridge.open: ShareModal { }
 
-        Timer {
-            running: !MaterializingBridge.open;
-            interval: 10000ms;
-            triggered => {
-                MaterializingBridge.open = true;
-                debug("Opened materializing bridge");
-            }
-        }
+        if VersionHistoryBridge.open: VersionHistoryModal { }
+
+        if ActivityLogBridge.open: ActivityLogModal { }
 
         if MaterializingBridge.open: MaterializingModal { }
+
+        if SenderBridge.send-modal: SelectTypeModal { }
+
+        if OutcomingTransferModalBridge.open: OutcomingTransferModal { }
+
+        if OutcomingTransferModalBridge.text-message-open: TextMessageEditor { }
+
+        if IncomingTransferOfferBridge.open: IncomingTransferOfferModal { }
+
+        if HelpBridge.open: HelpModal {
+            title: HelpBridge.title;
+            contents: HelpBridge.contents;
+        }
 
         Notification { }
     }

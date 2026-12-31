@@ -37,6 +37,9 @@ export global EssentialsBridge {
     callback set-color(int, [color]);
     callback reset-color(int);
 
+    pure callback can-drop-on-essentials(data-transfer) -> DragAction;
+    callback drop-on-essentials(data-transfer);
+
     callback reset-all();
 
     pure callback colors-of(int) -> [color];
@@ -64,7 +67,7 @@ component EssentialMenu inherits Rectangle {
         x: root.pop-x;
         y: root.pop-y;
         width: root.picking-color ? 512px : 256px;
-        height: root.picking-color ? 256px : 190px;
+        height: root.picking-color ? 256px : 162px;
         close-policy: close-on-click-outside;
 
         Rectangle {
@@ -79,12 +82,11 @@ component EssentialMenu inherits Rectangle {
 
             if !root.picking-color: VerticalLayout {
                 padding: 6px;
-
-                MenuRow {
-                    text: @tr("Add new");
-                    icon: Icons.plus;
-                    clicked => {}
-                }
+                // MenuRow {
+                //     text: @tr("Add new");
+                //     icon: Icons.plus;
+                //     clicked => {}
+                // }
 
                 MenuRow {
                     text: @tr("Remove");
@@ -110,13 +112,13 @@ component EssentialMenu inherits Rectangle {
                 MenuSeparator { }
 
                 MenuRow {
-                    text: @tr("Reset");
+                    text: @tr("Reset color");
                     icon: Icons.rotate-left;
                     clicked => { EssentialsBridge.reset-color(root.menu-id); popup.close(); }
                 }
 
                 MenuRow {
-                    text: @tr("Reset all");
+                    text: @tr("Reset all essentials");
                     icon: Icons.refresh;
                     clicked => { EssentialsBridge.reset-all(); popup.close(); }
                 }
@@ -181,6 +183,30 @@ export component Essentials {
         let ox = px - slot-x(s);
         let oy = py - slot-y(s);
         (s >= 0 && ox >= 0px && ox <= cell-w && oy >= 0px && oy <= cell-h) ? s : -1
+    }
+
+    drop := DropArea {
+        can-drop(event) => EssentialsBridge.can-drop-on-essentials(event.data);
+        dropped(event) => {
+            EssentialsBridge.drop-on-essentials(event.data);
+            return event.proposed-action;
+        }
+    }
+
+    if drop.has-drag:Rectangle {
+        background: Theme.colors.third-col;
+        z: 1;
+        border-radius: 20px;
+        corner-shape: CornerShape.squircle;
+        border-color: Theme.colors.fourth-col;
+        border-width: 1px;
+
+        Text {
+            text: @tr("Add to essentials");
+            font-size: 13px;
+            color: Theme.colors.primary-font;
+            font-weight: 500;
+        }
     }
 
     root-ta := TouchArea {
@@ -263,7 +289,6 @@ export component Essentials {
         drop-shadow-color: dragged ? #0007 : #0005;
         border-color: Theme.colors.fourth-col;
         border-width: 1px;
-
         transform-scale: pressed-id == t.id ? 0.97 : 1.0;
 
         property <bool> dragged: t.id == root.dragged-id;
@@ -273,9 +298,8 @@ export component Essentials {
         }
 
         property <bool> hovered: drop-hovered() ? true :
-            root.dragged-id >= 0 ?
-            dragged
-            : (t.slot == root.hover-slot || t.slot == root.highlighted-slot);
+            root.dragged-id >= 0 ? dragged :
+            (t.slot == root.hover-slot || t.slot == root.highlighted-slot);
 
         property <float> grid-col: Math.mod(t.slot, root.cols);
         property <float> grid-row: Math.floor(t.slot / root.cols);
@@ -299,7 +323,7 @@ export component Essentials {
 
         SvgIcon {
             source: t.icon;
-            fg: hovered ? Theme.colors.primary-font : Theme.colors.secondary-font;
+            fg: t.font_color;
             size: 16px;
         }
     }

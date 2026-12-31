@@ -66,6 +66,7 @@ component FilterColumn inherits Rectangle {
     in property <bool> searchable: false;
 
     callback activate();
+    callback cancel();
 
     clip: true;
     width: 256px;
@@ -109,6 +110,7 @@ component FilterColumn inherits Rectangle {
                         root.activate();
                         FilterBridge.search(root.split-index, root.column-id, t);
                     }
+                    rejected => { root.cancel(); }
                 }
             }
         }
@@ -194,6 +196,7 @@ export component FilterPanel inherits Rectangle {
     in property <int> split-index;
 
     callback activate();
+    callback cancel();
 
     width: 100%;
     border-width: 1px;
@@ -220,6 +223,7 @@ export component FilterPanel inherits Rectangle {
                     searchable: col.searchable;
                     options: col.options;
                     activate => { root.activate(); }
+                    cancel => { root.cancel(); }
                 }
             }
         }

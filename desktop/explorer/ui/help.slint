@@ -1,5 +1,54 @@
+import { GeneralModal } from "../../shared/elements.slint";
+import { Theme } from "../../shared/theme.slint";
 
-export component Help inherits Window {
-    title: "Nectan help";
-    no-frame: true;
+export global HelpBridge {
+    in-out property <bool> open;
+    in-out property <string> title;
+    in-out property <string> contents;
+}
+
+export component HelpModal inherits GeneralModal {
+    in property <string> title;
+    in property <string> contents;
+
+    on-close => { HelpBridge.open = false; }
+
+    init => { root.focus(); }
+
+    Rectangle {
+        width: min(420px, parent.width - 40px);
+        height: 140px;
+        background: Theme.colors.primary-col;
+        border-radius: Theme.config.round-edges ? 20px : 4px;
+        corner-shape: CornerShape.squircle;
+        border-width: 1px;
+        border-color: Theme.colors.border-col;
+        clip: true;
+
+        TouchArea { }
+
+        VerticalLayout {
+            padding: 20px;
+            padding-top: 16px;
+
+            Text {
+                text: root.title;
+                font-size: 20px;
+                font-weight: 500;
+                color: Theme.colors.primary-font;
+            }
+
+            Rectangle {
+                height: 8px;
+            }
+
+            Text {
+                text: root.contents;
+                font-size: 13px;
+                font-weight: 400;
+                color: Theme.colors.secondary-font;
+                wrap: word-wrap;
+            }
+        }
+    }
 }

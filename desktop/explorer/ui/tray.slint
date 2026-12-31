@@ -1,19 +1,24 @@
-// export component MyTray inherits SystemTrayIcon {
-//     icon: @image-url("icons/icon512.png");
-//     tooltip: "Nectan";
-//
-//     callback show-window();
-//     callback hide-window();
-//
-//     Menu {
-//         MenuItem {
-//             title: "Show";
-//             activated => { show-window(); }
-//         }
-//
-//         MenuItem {
-//             title: "Hide";
-//             activated => { hide-window(); }
-//         }
-//     }
-// }
+export component NectanTray inherits SystemTrayIcon {
+    icon: @image-url("icons/tray.png");
+    title: "Nectan";
+    tooltip: "Nectan";
+
+    in-out property <bool> tray-visible <=> root.visible;
+
+    callback show-window();
+    callback quit();
+
+    clicked => { show-window(); }
+
+    Menu {
+        MenuItem {
+            title: "Show Nectan";
+            activated => { show-window(); }
+        }
+        MenuSeparator { }
+        MenuItem {
+            title: "Quit";
+            activated => { quit(); }
+        }
+    }
+}

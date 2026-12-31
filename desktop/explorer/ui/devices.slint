@@ -28,6 +28,8 @@ export struct DeviceItem {
 export global DevicesBridge {
     in-out property <[DeviceItem]> devices: [];
     pure callback toggle-favourite(string);
+    pure callback can-drop-on-device(data-transfer) -> DragAction;
+    callback drop-on-device(data-transfer, string);
 
     in-out property <int> device-details-open-idx: -1;
     in-out property <bool> device-details-open: false;

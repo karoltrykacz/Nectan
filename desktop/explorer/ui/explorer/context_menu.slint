@@ -1,6 +1,5 @@
 import { DirEntry, ExplorerPaneState } from "bridge.slint";
 import {
-    MenuPopup,
     MenuSeparator,
     MenuRow,
 } from "../../../shared/elements.slint";
@@ -30,9 +29,7 @@ export component ContextMenu inherits Rectangle {
         root.pop-x = max(0px, min(mx, bound-w - root.menu-width));
         root.pop-y = max(0px, min(my, bound-h - root.menu-height));
         popup.show();
-        xd.show();
     }
-    xd := MenuPopup { }
 
     popup := PopupWindow {
         x: root.pop-x;
@@ -139,6 +136,12 @@ export component ContextMenu inherits Rectangle {
                 }
 
                 if root.empty: MenuSeparator { }
+
+                if !root.empty && root.state.can-restore: MenuRow {
+                    text: @tr("Restore");
+                    icon: Icons.rotate-left;
+                    clicked => { root.action("restore"); popup.close(); }
+                }
 
                 if !root.empty && root.state.can-trash: MenuRow {
                     text: @tr("Move to trash");

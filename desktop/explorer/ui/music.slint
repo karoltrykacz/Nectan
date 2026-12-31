@@ -7,10 +7,13 @@ import {
     GeneralModal,
     TextButton,
     SvgIcon,
+    MenuRow,
+    MenuSeparator,
 } from "../../shared/elements.slint";
 import { WindowBridge } from "../../shared/window.slint";
 import { Icons } from "../../shared/icons.slint";
 import { Properties, PropertiesBridge } from "../../shared/properties.slint";
+import { ShortcutsModal, ShortcutRow } from "../../shared/keys_shared.slint";
 import { RecursiveSearch } from "explorer/explorer.slint";
 import { ListView } from "std-widgets.slint";
 
@@ -262,6 +265,8 @@ export component MusicPlayer inherits Window {
     property <length> drag-cursor-y: 0px;
     out property <bool> scrubbing: progress-slider.pressed;
     property <bool> volume-visible;
+    property <length> menu-x: 0px;
+    property <length> menu-y: 0px;
 
     callback queue-move(int, int);
     callback queue-remove(int);
@@ -499,7 +504,7 @@ export component MusicPlayer inherits Window {
             }
 
             preview := Rectangle {
-                background: #000000;
+                background: #121212;
                 Image {
                     width: parent.width;
                     height: parent.height;
@@ -517,8 +522,134 @@ export component MusicPlayer inherits Window {
                     if (e.kind == PointerEventKind.move || e.kind == PointerEventKind.down) {
                         root.wake();
                     }
+                    // if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
+                    //     root.menu-x = self.mouse-x;
+                    //     root.menu-y = self.mouse-y;
+                    //     context-popup.show();
+                    // }
                 }
             }
+            //
+            // context-popup := PopupWindow {
+            //     x: Math.max(0px, Math.min(root.menu-x, root.width - self.width));
+            //     y: Math.max(0px, Math.min(root.menu-y, root.height - self.height));
+            //     width: 208px;
+            //     height: context-layout.preferred-height;
+            //     close-policy: close-on-click-outside;
+
+                //     Rectangle {
+            //         background: Theme.colors.primary-col.with-alpha(0.85);
+            //         backdrop-blur: 10px;
+            //         border-radius: 16px;
+            //         corner-shape: CornerShape.squircle;
+            //         border-width: 1px;
+            //         border-color: Theme.colors.border-col;
+            //         drop-shadow-color: #00000099;
+            //         drop-shadow-blur: 20px;
+            //         clip: true;
+            //
+            //         context-layout := VerticalLayout {
+            //             padding: 6px;
+            //
+            //             MenuRow {
+            //                 text: root.playing ? @tr("Pause") : @tr("Play");
+            //                 icon: root.playing ? Icons.pause : Icons.play;
+            //                 clicked => {
+            //                     root.playing = !root.playing;
+            //                     context-popup.close();
+            //                 }
+            //             }
+            //
+            //             MenuRow {
+            //                 text: @tr("Previous track");
+            //                 icon: Icons.fast-forward;
+            //                 icon-rot: 180deg;
+            //                 clicked => {
+            //                     root.previous();
+            //                     context-popup.close();
+            //                 }
+            //             }
+            //
+            //             MenuRow {
+            //                 text: @tr("Next track");
+            //                 icon: Icons.fast-forward;
+            //                 clicked => {
+            //                     root.next();
+            //                     context-popup.close();
+            //                 }
+            //             }
+            //
+            //             MenuSeparator { }
+            //
+            //             MenuRow {
+            //                 text: root.shuffle ? @tr("Disable shuffle") : @tr("Enable shuffle");
+            //                 icon: Icons.shuffle;
+            //                 selected: root.shuffle;
+            //                 clicked => {
+            //                     root.shuffle = !root.shuffle;
+            //                     context-popup.close();
+            //                 }
+            //             }
+            //
+            //             MenuRow {
+            //                 text: root.repeat ? @tr("Disable repeat") : @tr("Enable repeat");
+            //                 icon: Icons.repeat;
+            //                 selected: root.repeat;
+            //                 clicked => {
+            //                     root.repeat = !root.repeat;
+            //                     context-popup.close();
+            //                 }
+            //             }
+            //
+            //             MenuRow {
+            //                 text: root.full-screen ? @tr("Exit fullscreen") : @tr("Fullscreen");
+            //                 icon: root.full-screen ? Icons.exit-fullscreen : Icons.fullscreen;
+            //                 clicked => {
+            //                     root.full-screen = !root.full-screen;
+            //                     context-popup.close();
+            //                 }
+            //             }
+            //
+            //             MenuSeparator { }
+            //
+            //             MenuRow {
+            //                 text: @tr("Volume up");
+            //                 icon: Icons.plus;
+            //                 clicked => {
+            //                     root.volume-up();
+            //                     context-popup.close();
+            //                 }
+            //             }
+            //
+            //             MenuRow {
+            //                 text: @tr("Volume down");
+            //                 icon: Icons.zoom-out;
+            //                 clicked => {
+            //                     root.volume-down();
+            //                     context-popup.close();
+            //                 }
+            //             }
+            //
+            //             MenuRow {
+            //                 text: @tr("Properties");
+            //                 icon: Icons.info;
+            //                 clicked => {
+            //                     PropertiesBridge.open = true;
+            //                     context-popup.close();
+            //                 }
+            //             }
+            //
+            //             MenuRow {
+            //                 text: @tr("Shortcuts");
+            //                 icon: Icons.key;
+            //                 clicked => {
+            //                     root.shortcuts = true;
+            //                     context-popup.close();
+            //                 }
+            //             }
+            //         }
+            //     }
+            // }
 
             WindowMoveArea { }
 
@@ -937,66 +1068,66 @@ export component MusicPlayer inherits Window {
         on-close => { fs.focus(); root.artwork-inspect = false; }
     }
 
-    // if root.shortcuts: ShortcutsModal {
-    //     ShortcutRow {
-    //         text: @tr("Play / pause");
-    //         keys: @keys(Space);
-    //     }
-    //
-    //     ShortcutRow {
-    //         text: @tr("Toggle fullscreen");
-    //         keys: @keys(F11);
-    //         alt-keys: @keys(F);
-    //     }
-    //
-    //     ShortcutRow {
-    //         text: @tr("Show shortcuts");
-    //         keys: @keys(S);
-    //     }
-    //
-    //     ShortcutRow {
-    //         text: @tr("Exit fullscreen and restore window");
-    //         keys: @keys(Escape);
-    //     }
-    //
-    //     ShortcutRow {
-    //         text: @tr("Volume up");
-    //         keys: @keys(K);
-    //         alt-keys: @keys(UpArrow);
-    //     }
-    //
-    //     ShortcutRow {
-    //         text: @tr("Volume down");
-    //         keys: @keys(J);
-    //         alt-keys: @keys(DownArrow);
-    //     }
-    //
-    //     ShortcutRow {
-    //         text: @tr("Next track");
-    //         keys: @keys(RightArrow);
-    //         alt-keys: @keys(L);
-    //     }
-    //
-    //     ShortcutRow {
-    //         text: @tr("Previous track");
-    //         keys: @keys(LeftArrow);
-    //         alt-keys: @keys(H);
-    //     }
-    //
-    //     ShortcutRow {
-    //         text: @tr("Seek to 0%–90%");
-    //         keys: @keys(Digit0);
-    //         alt-keys: @keys(Digit9);
-    //         alt-separator: "–";
-    //     }
-    //
-    //     ShortcutRow {
-    //         text: @tr("Properties");
-    //         keys: @keys(I);
-    //     }
-    //
-    //     on-close => { fs.focus(); root.shortcuts = false; }
-    // }
+    if root.shortcuts: ShortcutsModal {
+        ShortcutRow {
+            text: @tr("Play / pause");
+            keys: @keys(Space);
+        }
+
+        ShortcutRow {
+            text: @tr("Toggle fullscreen");
+            keys: @keys(F11);
+            alt-keys: @keys(F);
+        }
+
+        ShortcutRow {
+            text: @tr("Show shortcuts");
+            keys: @keys(S);
+        }
+
+        ShortcutRow {
+            text: @tr("Exit fullscreen and restore window");
+            keys: @keys(Escape);
+        }
+
+        ShortcutRow {
+            text: @tr("Volume up");
+            keys: @keys(K);
+            alt-keys: @keys(UpArrow);
+        }
+
+        ShortcutRow {
+            text: @tr("Volume down");
+            keys: @keys(J);
+            alt-keys: @keys(DownArrow);
+        }
+
+        ShortcutRow {
+            text: @tr("Next track");
+            keys: @keys(RightArrow);
+            alt-keys: @keys(L);
+        }
+
+        ShortcutRow {
+            text: @tr("Previous track");
+            keys: @keys(LeftArrow);
+            alt-keys: @keys(H);
+        }
+
+        ShortcutRow {
+            text: @tr("Seek to 0%–90%");
+            keys: @keys(Digit0);
+            alt-keys: @keys(Digit9);
+            alt-separator: "–";
+        }
+
+        ShortcutRow {
+            text: @tr("Properties");
+            keys: @keys(I);
+        }
+
+        on-close => { fs.focus(); root.shortcuts = false; }
+    }
 
     if PropertiesBridge.open: Properties {
         restore-focus => { fs.focus(); }

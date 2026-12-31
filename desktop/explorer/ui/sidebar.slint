@@ -8,6 +8,10 @@ import {
     Spinner,
     Slider,
     TextButton,
+    GeneralFocusScope,
+    GeneralModal,
+    Switch,
+    TinySwitch,
 } from "../../shared/elements.slint";
 import { ColorPicker } from "../../shared/color_picker.slint";
 import { DeviceItem } from "devices.slint";
@@ -28,17 +32,129 @@ import {
 import { DrivesBridge } from "drives.slint";
 import { CommandBridge } from "command.slint";
 import { ServerBridge } from "server.slint";
-import { TextMessageEditor } from "../../shared/transfer_offer_modal.slint";
-import { ScrollView } from "std-widgets.slint";
+import {
+    TextMessageEditor,
+    OutcomingTransferModalBridge,
+} from "../../shared/transfer_offer_modal.slint";
+import { SenderBridge } from "sender.slint";
+import { ScrollView, ListView } from "std-widgets.slint";
 import { JobItem } from "jobs.slint";
+import { HelpBridge, HelpModal } from "help.slint";
 
 
+
+component SidebarFolder {
+    in property <string> title;
+    in property <string> help-title;
+    in property <string> help-contents;
+    in property <image> icon;
+    in property <length> icon-size: 16px;
+    in property <angle> icon-rotation;
+
+    in-out property <bool> expanded;
+
+    height: 32px;
+
+    Rectangle {
+        height: 32px;
+        background: ta.has-hover ? Theme.colors.third-col : transparent;
+        border-radius: 24px;
+        corner-shape: CornerShape.squircle;
+        transform-scale: ta.pressed ? 0.9875 : 1.0;
+
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            pointer-event(event) => {
+                if (event.button == PointerEventButton.right
+                    && event.kind == PointerEventKind.up) {
+                    menu-popup.show();
+                }
+            }
+            clicked => { root.expanded = !root.expanded; }
+        }
+
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 8px;
+            cross-axis-alignment: center;
+            spacing: 8px;
+
+            Image {
+                source: icon;
+                colorize: Theme.colors.secondary-font;
+                width: icon-size;
+                height: icon-size;
+            }
+
+            Text {
+                text: title;
+                font-size: 0.9rem;
+                font-weight: 500;
+                color: Theme.colors.secondary-font;
+            }
+
+            Rectangle { }
+
+            bounding-box := Rectangle {
+                width: 18px;
+                height: 18px;
+
+                Image {
+                    source: Icons.chevron-left;
+                    transform-rotation: expanded ? 90deg : 180deg;
+                    colorize: Theme.colors.secondary-font;
+                    width: 12px;
+                    height: 12px;
+                    animate transform-rotation {
+                        easing: Theme.easing;
+                        duration: Theme.animation-speed * 2;
+                    }
+                }
+            }
+        }
+    }
+
+    menu-popup := MenuPopup {
+        x-offset: 120px;
+        menu-width: 208px;
+
+        hide := MenuRow {
+            text: @tr("Hide if empty");
+            icon: Icons.eye;
+
+            clicked => {
+                sw.checked = !sw.checked;
+            }
+
+            sw := TinySwitch {
+                x: parent.width - self.width - 12px;
+                pressed: hide.pressed;
+                capture-clicks: false;
+            }
+        }
+
+        MenuRow {
+            text: @tr("What's that?");
+            icon: Icons.help;
+            clicked => {
+                HelpBridge.title = root.help-title;
+                HelpBridge.contents = root.help-contents;
+                HelpBridge.open = true;
+                menu-popup.close();
+            }
+        }
+    }
+}
 
 export component Sidebar inherits Rectangle {
 
+    pure function visible-sidebar-width() -> length {
+        WindowBridge.sidebar-visible ? 0 : ((WindowBridge.sidebar-hover || EssentialsBridge.essentials-select) ? 0 : -WindowBridge.sidebar-width)
+    }
+
     background: Theme.colors.primary-col.with-alpha(Theme.config.transparency);
     backdrop-blur: Theme.blur;
-    x: WindowBridge.sidebar-visible ? 0 : ((WindowBridge.sidebar-hover || EssentialsBridge.essentials-select) ? 0 : -WindowBridge.sidebar-width);
+    x: visible-sidebar-width();
     width: WindowBridge.sidebar-width;
     z: 2;
     border-radius: 8px;
@@ -181,78 +297,92 @@ export component Sidebar inherits Rectangle {
                 height: 12px;
             }
 
+            nearby := SidebarFolder {
+                title: @tr("Nearby");
+                help-title: @tr("Nearby devices");
+                help-contents: @tr("Devices found on local network are shown here.");
+                icon: Icons.nearby;
+            }
+
             Rectangle {
-                height: 32px;
+                height: nearby.expanded ? DevicesBridge.devices.length * 32px : 0px;
 
-                HorizontalLayout {
-                    padding-left: 8px;
-                    padding-right: 8px;
-                    cross-axis-alignment: center;
-                    spacing: 8px;
+                animate height {
+                    duration: Theme.animation-speed;
+                    easing: Theme.easing;
+                }
 
-                    Image {
-                        source: Icons.nearby;
-                        colorize: Theme.colors.third-font;
-                        width: 18px;
-                        height: 18px;
-                    }
+                list := ListView {
 
-                    Text {
-                        text: @tr("Nearby");
-                        font-size: 0.9rem;
-                        font-weight: 500;
-                        color: Theme.colors.third-font;
-                    }
+                    for device in DevicesBridge.devices: Rectangle {
+                        property <bool> external-drag: HoverBridge.hovering;
+                        property <bool> drop-targeted: HoverBridge.is-hovered(self.absolute-position, self.width, self.height);
 
-                    Rectangle { }
+                        changed drop-targeted => {
+                            if (drop-targeted && external-drag) {
+                                OutcomingTransferModalBridge.sending-destination-name = device.name;
+                                OutcomingTransferModalBridge.sending-destination-id = device.id;
+                            }
+                        }
 
-                    Image {
-                        source: Icons.chevron-left;
-                        transform-rotation: -90deg;
-                        colorize: Theme.colors.third-font;
-                        width: 13px;
-                        height: 13px;
+                        x: 12px;
+                        width: parent.width - 12px;
+                        height: 32px;
+                        border-radius: 24px;
+                        corner-shape: CornerShape.squircle;
+                        background: drop.has-drag || (drop-targeted && external-drag) ? Theme.colors.fourth-col : device-ta.pressed ? Theme.colors.fourth-col : device-ta.has-hover ? Theme.colors.third-col : transparent;
+
+                        drop := DropArea {
+                            can-drop(event) => DevicesBridge.can-drop-on-device(event.data);
+                            dropped(event) => {
+                                DevicesBridge.drop-on-device(event.data, device.id);
+                                return event.proposed-action;
+                            }
+                        }
+
+                        Text {
+                            x: 12px;
+                            text: device.name;
+                            font-size: 0.9rem;
+                            font-weight: 500;
+                            color: Theme.colors.secondary-font;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        device-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                SenderBridge.send-to = device;
+                                SenderBridge.send-modal = true;
+                            }
+                        }
                     }
                 }
             }
 
-            Rectangle {
-                height: 32px;
+            SidebarFolder {
+                title: @tr("Shared");
+                help-title: @tr("Shared with you");
+                help-contents: @tr("Files and folders shared with you are shown here.");
+                icon: Icons.contacts;
+                icon-size: 15px;
+            }
 
-                HorizontalLayout {
-                    padding-left: 8px;
-                    padding-right: 8px;
-                    cross-axis-alignment: center;
-                    spacing: 8px;
+            SidebarFolder {
+                title: @tr("Shared drives");
+                help-title: @tr("Shared drives");
+                help-contents: @tr("Drives shared by devices on your network are shown here.");
+                icon: Icons.server;
+                icon-size: 15px;
+            }
 
-                    Rectangle {
-                        width: 18px;
-
-                        Image {
-                            source: Icons.server;
-                            colorize: Theme.colors.third-font;
-                            width: 16px;
-                            height: 16px;
-                        }
-                    }
-
-                    Text {
-                        text: @tr("Network");
-                        font-size: 0.9rem;
-                        font-weight: 500;
-                        color: Theme.colors.third-font;
-                    }
-
-                    Rectangle { }
-
-                    Image {
-                        source: Icons.chevron-left;
-                        transform-rotation: -90deg;
-                        colorize: Theme.colors.third-font;
-                        width: 13px;
-                        height: 13px;
-                    }
-                }
+            SidebarFolder {
+                title: @tr("Network");
+                help-title: @tr("Network");
+                help-contents: @tr("Available network locations are shown here.");
+                icon: Icons.server;
+                icon-size: 15px;
             }
 
             Rectangle { }

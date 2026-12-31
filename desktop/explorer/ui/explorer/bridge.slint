@@ -6,12 +6,15 @@ export struct DirEntry { name: string, type: EntryType, size: string, preview: i
 export enum Builtin { recent, documents, pictures, videos, downloads, home, music, trash }
 export struct SimpleDirEntry {name: string}
 export enum View { list, grid, photos }
+export enum SortMode { name, size, modified, type }
 
 export struct ExplorerPaneState {
     current-dir: [string],
     entries: [DirEntry],
     search-entries: [SimpleDirEntry],
     view: View,
+    sort-mode: SortMode,
+    sort-ascending: bool,
     list-height: length,
     grid-size: length,
     searching: bool,
@@ -27,6 +30,7 @@ export struct ExplorerPaneState {
     can-rename: bool,
     can-delete: bool,
     can-trash: bool,
+    can-restore: bool,
     can-copy: bool,
     can-paste: bool,
     can-recursive-scan: bool,
@@ -81,6 +85,7 @@ export global ExplorerBridge {
     pure callback truncate-grid-name(string, string, length, length) -> string;
 
     callback persist-view(length, length, View);
+    callback sort(SortMode);
     callback focus-split(int);
     callback open-split();
     callback hash-file(int);
@@ -118,6 +123,7 @@ export global ExplorerBridge {
     callback name-conflict-cancel(int);
     callback delete-items();
     callback trash-items();
+    callback restore-items();
     callback rename(int, string);
     callback new-folder();
     callback new-file();
@@ -132,6 +138,8 @@ export global ExplorerBridge {
     pure callback get-dot-pos(int) -> int;
 
     callback begin-drag(bool);
+    // split-index, entry-index
+    pure callback make-drag(int, int) -> data-transfer;
     // first-row, last-row, first-col, last-col, columns
     callback drag-select(int, int, int, int, int);
 

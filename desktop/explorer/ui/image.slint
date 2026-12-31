@@ -12,6 +12,7 @@ import {
     GeneralModal,
     MenuRow,
     MenuPopup,
+    MenuSeparator,
     StarRating,
 } from "../../shared/elements.slint";
 import { WindowBridge } from "../../shared/window.slint";
@@ -322,7 +323,9 @@ export component ImageViewer inherits Window {
     callback detail-requested(float, float, float, float, int, float);
     pure callback probe-color(float, float, int) -> ProbedColor;
     callback copy-probed-color(string);
+    callback copy-requested() -> bool;
 
+    property <bool> copy-notification: false;
     property <angle> rot: root.turns * 90deg;
     animate rot {
         duration: Theme.animation-speed;
@@ -334,6 +337,8 @@ export component ImageViewer inherits Window {
     property <length> pan-y: 0px;
     property <length> start-pan-x: 0px;
     property <length> start-pan-y: 0px;
+    property <length> menu-x: 0px;
+    property <length> menu-y: 0px;
 
     property <length> vw: viewport.width;
     property <length> vh: viewport.height;
@@ -462,6 +467,13 @@ export component ImageViewer inherits Window {
         }
     }
 
+    function copy-image() {
+        if (root.copy-requested()) {
+            root.copy-notification = true;
+            copy-notification-timer.restart();
+        }
+    }
+
     function toggle-crop() {
         if (!root.can-edit) {
             return;
@@ -577,6 +589,15 @@ export component ImageViewer inherits Window {
         }
     }
 
+    copy-notification-timer := Timer {
+        interval: 1600ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.copy-notification = false;
+        }
+    }
+
     ThemeAnimator { }
 
     fs := FocusScope {
@@ -660,6 +681,16 @@ export component ImageViewer inherits Window {
             activated => {
                 root.close-tools();
             }
+        }
+
+        KeyBinding {
+            keys: @keys(Control + C);
+            activated => { root.copy-image(); }
+        }
+
+        KeyBinding {
+            keys: @keys(Y);
+            activated => { root.copy-image(); }
         }
 
         KeyBinding {
@@ -771,6 +802,11 @@ export component ImageViewer inherits Window {
                             root.start-pan-y = root.eff-pan-y;
                             root.drag-start-zoom = root.zoom;
                         }
+                        if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
+                            root.menu-x = self.mouse-x;
+                            root.menu-y = self.mouse-y;
+                            context-popup.show();
+                        }
                     }
 
                     moved => {
@@ -805,6 +841,160 @@ export component ImageViewer inherits Window {
                         root.poke();
                         root.zoom-at(1.0 + e.delta-y / 1200px, self.mouse-x - viewport.width / 2, self.mouse-y - viewport.height / 2);
                         return accept;
+                    }
+                }
+
+                context-popup := PopupWindow {
+                    x: Math.max(0px, Math.min(root.menu-x, viewport.width - self.width));
+                    y: Math.max(0px, Math.min(root.menu-y, viewport.height - self.height));
+                    width: 208px;
+                    height: context-layout.preferred-height;
+                    close-policy: close-on-click-outside;
+
+                    Rectangle {
+                        background: Theme.colors.primary-col.with-alpha(0.85);
+                        backdrop-blur: 10px;
+                        border-radius: 16px;
+                        corner-shape: CornerShape.squircle;
+                        border-width: 1px;
+                        border-color: Theme.colors.border-col;
+                        drop-shadow-color: #00000099;
+                        drop-shadow-blur: 20px;
+                        clip: true;
+
+                        context-layout := VerticalLayout {
+                            padding: 6px;
+
+                            MenuRow {
+                                text: @tr("Copy image");
+                                icon: Icons.copy;
+                                clicked => {
+                                    root.copy-image();
+                                    context-popup.close();
+                                }
+                            }
+
+                            MenuRow {
+                                text: @tr("Rotate left");
+                                icon: Icons.rotate-left;
+                                clicked => {
+                                    root.turns -= 1;
+                                    context-popup.close();
+                                }
+                            }
+
+                            MenuRow {
+                                text: @tr("Rotate right");
+                                icon: Icons.rotate-right;
+                                clicked => {
+                                    root.turns += 1;
+                                    context-popup.close();
+                                }
+                            }
+
+                            MenuRow {
+                                text: @tr("Info");
+                                icon: Icons.info;
+                                clicked => {
+                                    root.info-requested();
+                                    context-popup.close();
+                                }
+                            }
+
+                            MenuSeparator { }
+
+                            MenuRow {
+                                text: @tr("Zoom out");
+                                icon: Icons.zoom-out;
+                                clicked => {
+                                    root.zoom-at(1 / 1.25, 0px, 0px);
+                                    context-popup.close();
+                                }
+                            }
+
+                            MenuRow {
+                                text: @tr("Zoom in");
+                                icon: Icons.zoom-in;
+                                clicked => {
+                                    root.zoom-at(1.25, 0px, 0px);
+                                    context-popup.close();
+                                }
+                            }
+
+                            MenuRow {
+                                text: @tr("Reset zoom");
+                                icon: Icons.refresh;
+                                clicked => {
+                                    root.reset-view();
+                                    context-popup.close();
+                                }
+                            }
+
+                            MenuRow {
+                                text: root.full-screen ? @tr("Exit fullscreen") : @tr("Fullscreen");
+                                icon: root.full-screen ? Icons.exit-fullscreen : Icons.fullscreen;
+                                clicked => {
+                                    root.full-screen = !root.full-screen;
+                                    context-popup.close();
+                                }
+                            }
+
+                            MenuSeparator { }
+
+                            MenuRow {
+                                text: @tr("Pick color");
+                                icon: Icons.pipette;
+                                clicked => {
+                                    root.editing = false;
+                                    root.cropping = false;
+                                    root.picking-color = true;
+                                    root.poke();
+                                    context-popup.close();
+                                }
+                            }
+
+                            MenuRow {
+                                text: @tr("Background");
+                                icon: Icons.pictures;
+                                clicked => {
+                                    root.editing = false;
+                                    root.cropping = false;
+                                    root.picking-color = false;
+                                    root.picking-bg-color = true;
+                                    context-popup.close();
+                                }
+                            }
+
+                            MenuRow {
+                                text: @tr("Print");
+                                icon: Icons.print;
+                                clicked => {
+                                    root.print-requested();
+                                    context-popup.close();
+                                }
+                            }
+
+                            MenuRow {
+                                text: @tr("Edit");
+                                icon: Icons.edit;
+                                clicked => {
+                                    root.cropping = false;
+                                    root.picking-bg-color = false;
+                                    root.editing = true;
+                                    context-popup.close();
+                                }
+                            }
+
+                            MenuRow {
+                                text: @tr("Crop");
+                                icon: Icons.crop;
+                                clicked => {
+                                    root.picking-bg-color = false;
+                                    root.toggle-crop();
+                                    context-popup.close();
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -956,6 +1146,50 @@ export component ImageViewer inherits Window {
                 width: viewport.width;
                 height: viewport.height;
                 Spinner { }
+            }
+
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: parent.height - (root.copy-notification ? 92px : 84px);
+                width: 164px;
+                height: 40px;
+                opacity: root.copy-notification ? 1 : 0;
+                visible: self.opacity > 0.01;
+                background: Theme.colors.primary-col.with-alpha(0.9);
+                backdrop-blur: 10px;
+                border-radius: 20px;
+                corner-shape: CornerShape.squircle;
+                border-width: 1px;
+                border-color: Theme.colors.border-col;
+                drop-shadow-color: #00000066;
+                drop-shadow-blur: 16px;
+
+                animate opacity, y {
+                    duration: Theme.animation-speed * 2;
+                    easing: Theme.easing;
+                }
+
+                HorizontalLayout {
+                    padding: 10px;
+                    spacing: 8px;
+                    alignment: center;
+                    cross-axis-alignment: center;
+
+                    Image {
+                        source: Icons.copy;
+                        colorize: Theme.colors.primary-font;
+                        width: 16px;
+                        height: 16px;
+                    }
+
+                    Text {
+                        text: @tr("Image copied");
+                        color: Theme.colors.primary-font;
+                        font-size: 0.9rem;
+                        font-weight: 500;
+                        vertical-alignment: center;
+                    }
+                }
             }
 
             IconButton {
@@ -1198,6 +1432,7 @@ export component ImageViewer inherits Window {
                                 text: @tr("Print");
                                 icon: Icons.print;
                                 clicked => {
+                                    root.print-requested();
                                     menu-popup.close();
                                 }
                             }
