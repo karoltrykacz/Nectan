@@ -72,7 +72,7 @@ impl RegisterUserRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ml_dsa::SigningKey;
+    use ml_dsa::{Keypair, SigningKey};
 
     #[test]
     fn user_id_is_stable_and_identity_specific() {

@@ -1,3 +1,4 @@
+pub mod copy;
 pub mod delete;
 pub mod move_node;
 pub mod rename;
