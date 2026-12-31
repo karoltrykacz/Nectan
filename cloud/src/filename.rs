@@ -10,9 +10,9 @@ use rusqlite::{
     },
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use std::{marker::PhantomData, path::Path};
+use std::{ffi::OsStr, marker::PhantomData, path::Path};
 use thiserror::Error;
-use tracing::{error, warn};
+use tracing::error;
 use uuid::Uuid;
 
 pub const MAX_FILENAME_LEN: usize = 255;
@@ -36,6 +36,8 @@ pub enum NameError {
     InvalidUtf8(#[from] std::string::FromUtf8Error),
     #[error("Decryption failed.")]
     Decryption,
+    #[error("Name is not portable across operating systems.")]
+    NotPortable,
 }
 
 pub struct SealedName;
@@ -94,8 +96,11 @@ impl std::fmt::Debug for FileName<SealedName> {
 }
 
 impl FileName<PlainText> {
-    pub fn new(s: impl Into<String>) -> Result<Self, NameError> {
-        let s = s.into();
+    pub fn new(s: impl AsRef<OsStr>) -> Result<Self, NameError> {
+        let os = s.as_ref();
+        let Some(s) = os.to_str() else {
+            return Err(non_utf8_err(os.as_encoded_bytes()).into());
+        };
         if s.is_empty() {
             return Err(NameError::Empty);
         }
@@ -105,26 +110,20 @@ impl FileName<PlainText> {
                 max: MAX_FILENAME_LEN,
             });
         }
-        Ok(Self(s, PhantomData))
+        if s.ends_with(['.', ' '])
+            || s.chars().any(is_forbidden)
+            || is_windows_device(s)
+        {
+            return Err(NameError::NotPortable);
+        }
+        Ok(Self(s.to_owned(), PhantomData))
     }
 
-    /// Constructs filename from path.
-    /// Filename MUST NOT contain invalid UTF-8 bytes.
+    /// Construct filename from path.
     pub fn from_path(
         path: impl AsRef<Path>,
     ) -> Result<Self, NameError> {
-        let Some(os_name) = path.as_ref().file_name() else {
-            return Err(NameError::Empty);
-        };
-        let name = match os_name.to_str() {
-            Some(s) => s,
-            None => {
-                return Err(
-                    non_utf8_err(os_name.as_encoded_bytes()).into()
-                );
-            }
-        };
-        Self::new(name)
+        Self::new(path.as_ref().file_name().ok_or(NameError::Empty)?)
     }
 
     pub fn from_bytes(b: Vec<u8>) -> Result<Self, NameError> {
@@ -163,8 +162,8 @@ impl FileName<PlainText> {
             .expect("default name must satisfy PlainText validation")
     }
 
-    /// Converts `report.pdf` into `report (2).pdf`. `n == 0` returns the name unchanged.
-    /// Truncates the stem (on a char boundary) so the result fits MAX_FILENAME_LEN.
+    /// Convert `report.pdf` into `report (2).pdf`.
+    /// Truncate stem so the result fits MAX_FILENAME_LEN.
     pub fn with_counter(&self, n: u32) -> Self {
         if n == 0 {
             return self.clone();
@@ -209,24 +208,6 @@ impl FileName<PlainText> {
             }
             n += 1;
         }
-    }
-}
-
-impl Serialize for FileName<PlainText> {
-    fn serialize<Ser: Serializer>(
-        &self,
-        s: Ser,
-    ) -> Result<Ser::Ok, Ser::Error> {
-        s.serialize_str(&self.0)
-    }
-}
-
-impl<'de> Deserialize<'de> for FileName<PlainText> {
-    fn deserialize<D: Deserializer<'de>>(
-        d: D,
-    ) -> Result<Self, D::Error> {
-        let s = String::deserialize(d)?;
-        Self::new(s).map_err(serde::de::Error::custom)
     }
 }
 
@@ -316,13 +297,9 @@ impl<'de> Deserialize<'de> for FileName<SealedName> {
 
 impl Default for FileName<PlainText> {
     fn default() -> Self {
-        FileName::<PlainText>::new("default-filename").unwrap()
+        let id = Uuid::new_v4().simple().to_string();
+        Self::new(format!("filename-{}", &id[..8])).unwrap()
     }
-}
-
-fn non_utf8_err(bytes: &[u8]) -> std::string::FromUtf8Error {
-    String::from_utf8(bytes.to_vec())
-        .expect_err("Expected invalid UTF-8 bytes")
 }
 
 impl From<FileName<SealedName>> for Vec<u8> {
@@ -356,5 +333,217 @@ impl FromSql for FileName<SealedName> {
         let b = value.as_blob()?;
         Self::from_bytes(b)
             .map_err(|e| FromSqlError::Other(Box::new(e)))
+    }
+}
+
+impl Serialize for FileName<PlainText> {
+    fn serialize<Ser: Serializer>(
+        &self,
+        s: Ser,
+    ) -> Result<Ser::Ok, Ser::Error> {
+        s.serialize_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for FileName<PlainText> {
+    fn deserialize<D: Deserializer<'de>>(
+        d: D,
+    ) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        Self::new(s).map_err(serde::de::Error::custom)
+    }
+}
+
+fn non_utf8_err(bytes: &[u8]) -> std::string::FromUtf8Error {
+    String::from_utf8(bytes.to_vec())
+        .expect_err("Expected invalid UTF-8 bytes")
+}
+
+/// True if `name` is a single path component usable on every OS.
+pub fn is_portable(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_FILENAME_LEN
+        && !name.ends_with(['.', ' '])
+        && !name.chars().any(is_forbidden)
+        && !is_windows_device(name)
+}
+
+fn is_forbidden(c: char) -> bool {
+    c.is_control() || r#"<>:"/\|?*"#.contains(c)
+}
+
+/// Reserved even with an extension: `nul.txt`, `CON .log`, `COM¹`.
+fn is_windows_device(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name);
+    let stem = stem.trim_end_matches(' ').to_ascii_uppercase();
+    if matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) {
+        return true;
+    }
+    let number = stem
+        .strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"));
+    number.is_some_and(|n| {
+        let mut chars = n.chars();
+        matches!(
+            (chars.next(), chars.next()),
+            (Some('0'..='9' | '¹' | '²' | '³'), None)
+        )
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_portable;
+
+    const DEVICES: &[&str] = &[
+        "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "COM0",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7",
+        "COM8", "COM9", "LPT0", "LPT1", "LPT2", "LPT3", "LPT4",
+        "LPT5", "LPT6", "LPT7", "LPT8", "LPT9", "COM¹", "COM²",
+        "COM³", "LPT¹", "LPT²", "LPT³",
+    ];
+
+    fn reject(name: &str) {
+        assert!(!is_portable(name), "should reject {name:?}");
+    }
+
+    fn accept(name: &str) {
+        assert!(is_portable(name), "should accept {name:?}");
+    }
+
+    #[test]
+    fn device_names_in_every_shape() {
+        for d in DEVICES {
+            let mixed: String = d
+                .chars()
+                .enumerate()
+                .map(|(i, c)| {
+                    if i % 2 == 0 {
+                        c.to_ascii_lowercase()
+                    } else {
+                        c
+                    }
+                })
+                .collect();
+            for base in [d.to_string(), d.to_ascii_lowercase(), mixed]
+            {
+                for suffix in [
+                    "", ".", " ", ".txt", ".tar.gz", " .txt",
+                    "  .log", "..",
+                ] {
+                    reject(&format!("{base}{suffix}"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn forbidden_characters_at_every_position() {
+        let bad = (0u32..=0x1f)
+            .chain(0x7f..=0x9f)
+            .filter_map(char::from_u32)
+            .chain(r#"<>:"/\|?*"#.chars());
+        for c in bad {
+            for name in [
+                format!("{c}"),
+                format!("{c}ab"),
+                format!("a{c}b"),
+                format!("ab{c}"),
+            ] {
+                reject(&name);
+            }
+        }
+    }
+
+    #[test]
+    fn dots_spaces_and_traversal() {
+        for name in [
+            "",
+            ".",
+            "..",
+            "...",
+            "....",
+            " ",
+            "  ",
+            "a.",
+            "a ",
+            "a..",
+            "a. ",
+            "a .",
+            "a. .",
+            "file.txt.",
+            "file.txt ",
+            "../a",
+            "..\\a",
+            "a/..",
+            "/",
+            "\\",
+            "/etc/passwd",
+            "C:",
+            "C:\\a",
+            "\\\\server\\share",
+            "\\\\?\\C:",
+            "file::$DATA",
+            "file.txt:stream",
+        ] {
+            reject(name);
+        }
+    }
+
+    #[test]
+    fn length_limit_is_in_bytes() {
+        accept(&"a".repeat(255));
+        reject(&"a".repeat(256));
+        accept(&"é".repeat(127)); // 254 bytes
+        reject(&"é".repeat(128)); // 256 bytes
+        accept(&"😀".repeat(63)); // 252 bytes
+        reject(&"😀".repeat(64)); // 256 bytes
+    }
+
+    #[test]
+    fn legitimate_names_survive() {
+        for name in [
+            "a",
+            "file.txt",
+            "archive.tar.gz",
+            ".gitignore",
+            ".env",
+            "..a",
+            "a..b",
+            " leading",
+            "two  spaces",
+            "report (2).pdf",
+            "CONSOLE",
+            "CONTRACT.pdf",
+            "COM",
+            "LPT",
+            "COM10",
+            "COM⁴",
+            "COMA",
+            "nul_",
+            "_nul",
+            "my.con",
+            "a.nul",
+            "auxiliary",
+            "-rf",
+            "~tmp",
+            "$HOME",
+            "%PATH%",
+            "a&b;c",
+            "it's",
+            "[x]{y}",
+            "#1 @2 !3",
+            "zażółć gęślą jaźń.txt",
+            "日本語.md",
+            "Ελληνικά",
+            "עברית",
+            "😀.png",
+            "👨‍👩‍👧.jpg",
+        ] {
+            accept(name);
+        }
     }
 }
