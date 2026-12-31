@@ -50,15 +50,18 @@ impl Default for InnerCommonStorage {
             language: "en".into(),
             appearance: Appearance::default(),
             shortcuts: HashMap::default(),
+            exit_to_tray: false,
         }
     }
 }
 
 #[derive(Serialize, Deserialize, Clone)]
+#[serde(default)]
 pub struct InnerCommonStorage {
     pub language: String,
     pub appearance: Appearance,
     pub shortcuts: HashMap<String, StoredShortcut>,
+    pub exit_to_tray: bool,
 }
 
 pub struct CommonStorage {

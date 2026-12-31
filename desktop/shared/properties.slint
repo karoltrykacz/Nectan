@@ -262,6 +262,9 @@ export component Properties inherits GeneralModal {
 
         TouchArea {
             clicked => {}
+            scroll-event(event) => {
+                return EventResult.accept;
+            }
         }
 
         scope := FocusScope {
@@ -291,38 +294,42 @@ export component Properties inherits GeneralModal {
             if !PropertiesBridge.loading: VerticalLayout {
                 padding: 20px;
                 padding-top: 16px;
+                padding-right: 4px;
                 spacing: 16px;
 
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    alignment: center;
-                    spacing: 2px;
+                HorizontalLayout {
 
-                    Text {
-                        text: root.ent.name;
-                        color: Theme.colors.primary-font;
-                        font-size: 20px;
-                        font-weight: 600;
-                        overflow: elide;
-                    }
+                    padding-right: 16px;
 
-                    Text {
-                        text: root.ent.is-dir
-                            ? root.ent.kind
-                            : root.ent.kind + "  " + root.ent.size;
-                        color: Theme.colors.third-font;
-                        font-size: 0.9rem;
-                        overflow: elide;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        spacing: 2px;
+
+                        Text {
+                            text: root.ent.name;
+                            color: Theme.colors.primary-font;
+                            font-size: 20px;
+                            font-weight: 600;
+                            overflow: elide;
+                        }
+
+                        Text {
+                            text: root.ent.is-dir
+                                ? root.ent.kind
+                                : root.ent.kind + "  " + root.ent.size;
+                            color: Theme.colors.third-font;
+                            font-size: 0.9rem;
+                            overflow: elide;
+                        }
                     }
                 }
 
                 ScrollView {
-                    vertical-stretch: 1;
-                    horizontal-stretch: 1;
 
                     VerticalLayout {
+                        padding-right: 16px;
                         width: 100%;
-                        padding-right: 10px;
                         spacing: 14px;
 
                         PropGroup {
@@ -833,18 +840,6 @@ export component Properties inherits GeneralModal {
                                 label: @tr("Group");
                                 value: root.ent.group;
                             }
-                        }
-                    }
-                }
-
-                HorizontalLayout {
-                    alignment: end;
-
-                    PrimaryButton {
-                        alt: true;
-                        text: @tr("Close");
-                        clicked => {
-                            root.on-close();
                         }
                     }
                 }

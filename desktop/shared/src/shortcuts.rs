@@ -20,6 +20,7 @@ const DEFAULT_SHORTCUTS: &[(&str, &[&str], &[&str])] = &[
     ("half-page-up", &["Control", "U"], &["PageUp"]),
     ("search-in-current", &["Slash"], &["Control", "F"]),
     ("search-recursively", &["Shift", "Slash"], &["Shift", "F"]),
+    ("filter", &["F"], &[]),
     (
         "ripgrep",
         &["Control", "Shift", "Slash"],

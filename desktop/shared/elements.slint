@@ -83,6 +83,7 @@ export component SettingsPage inherits FocusScope {
 }
 
 export component SettingsTab inherits Rectangle {
+
     in property <string> tab-name;
     in property <int> tab-idx;
     in property <image> icon;
@@ -348,6 +349,7 @@ export component IconButton inherits Rectangle {
     out property <bool> hovered: area.has-hover;
     out property <bool> pressed: area.pressed;
     in property <color> inner-border;
+    in property <length> bg-blur: 3px;
 
     callback clicked();
 
@@ -369,7 +371,7 @@ export component IconButton inherits Rectangle {
         corner-shape: CornerShape.squircle;
         transform-origin: { x: self.width / 2, y: self.height / 2 };
         background: inner-bg != red ? inner-bg : area.has-hover ? Theme.colors.fourth-col : transparent;
-        backdrop-blur: 3px;
+        backdrop-blur: bg-blur;
         border-color: inner-border;
         border-width: 1.5px;
 
@@ -592,11 +594,14 @@ export component GeneralModal inherits Rectangle {
     callback on-enter();
     callback restore-focus();
 
+    callback on-focus-lost();
+
     forward-focus: focus-scope;
 
     focus-scope := FocusScope {
 
         focus-lost(reason) => {
+            on-focus-lost();
             root.restore-focus();
             root.on-close();
         }
@@ -636,6 +641,7 @@ export component GeneralModal inherits Rectangle {
                     root.restore-focus();
                     root.on-close();
                 }
+                scroll-event(event) => { EventResult.accept }
             }
         }
 
@@ -712,12 +718,60 @@ export component GeneralFocusScope inherits FocusScope {
     @children
 }
 
+export component TinySwitch inherits Rectangle {
+    in-out property <bool> checked: false;
+    in-out property <bool> pressed: false;
+    in property <bool> capture-clicks: true;
+    callback toggled(bool);
+
+    width: 40px;
+    height: 16px;
+
+    Rectangle {
+        border-radius: 12px;
+        border-color: Theme.colors.border-col.with-alpha(0.5);
+        border-width: 1px;
+        background: root.checked ? Theme.colors.primary-font : Theme.colors.secondary-col;
+        transform-scale: root.pressed ? 0.975 : 1.0;
+        animate transform-scale, background {
+            duration: Theme.animation-speed;
+            easing: Theme.easing;
+        }
+
+        Rectangle {
+            x: root.checked ? parent.width - self.width - 2px : 2px;
+            y: (parent.height - self.height) / 2;
+            width: 20px;
+            height: 12px;
+            border-radius: 10px;
+            background: root.checked ? Theme.colors.secondary-col : Theme.colors.fourth-font;
+            transform-scale: root.pressed ? 0.9 : 1.0;
+            animate transform-scale, x {
+                duration: Theme.animation-speed;
+                easing: Theme.easing;
+            }
+        }
+    }
+
+    if root.capture-clicks: TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down { root.pressed = true; }
+            if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel { root.pressed = false; }
+        }
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+}
+
+
 export component Switch inherits Rectangle {
     in-out property <bool> checked: false;
     callback toggled(bool);
 
-    width: 44px;
-    height: 22px;
+    width: 45px;
+    height: 18px;
 
     Rectangle {
         border-radius: 12px;
@@ -734,8 +788,8 @@ export component Switch inherits Rectangle {
         Rectangle {
             x: root.checked ? parent.width - self.width - 2px : 2px;
             y: (parent.height - self.height) / 2;
-            width: 18px;
-            height: 18px;
+            width: 25px;
+            height: 16px;
             border-radius: 9px;
             background: (root.checked ? Theme.colors.secondary-col : Theme.colors.fourth-font);
             transform-scale: ta.pressed ? 0.9 : 1.0;
@@ -1141,247 +1195,7 @@ export component ToolTip inherits Rectangle {
     }
 }
 
-export component Dropdown inherits Rectangle {
-    in property <[DropDownOption]> options;
-    in property <int> current;
-    callback selected(int);
 
-    property <bool> expanded: false;
-    property <length> scroll-y: 0px;
-    in property <length> list-min-height:156px;
-    property <length> list-height: min(list-min-height, root.options.length * 36px);
-
-    function make-visible(idx: int) {
-        if (idx * 36px < -root.scroll-y) {
-            root.scroll-y = -(idx * 36px);
-        } else if ((idx + 1) * 36px > -root.scroll-y + root.list-height) {
-            root.scroll-y = -((idx + 1) * 36px - root.list-height);
-        }
-    }
-
-    function open() {
-        root.expanded = true;
-        root.make-visible(root.current);
-    }
-
-    function close() {
-        root.expanded = false;
-    }
-
-    function toggle() {
-        if (root.expanded) {
-            root.close();
-        } else {
-            root.open();
-        }
-    }
-
-    function select-index(idx: int) {
-        if (root.options.length == 0) {
-            return;
-        }
-        let target = clamp(idx, 0, root.options.length - 1);
-        if (target != root.current) {
-            root.selected(target);
-        }
-        root.make-visible(target);
-    }
-
-    height: 32px;
-
-    fs := FocusScope {
-        focus-lost(reason) => {
-            close();
-        }
-
-        changed has-focus => {
-            if (!self.has-focus) {
-                root.close();
-            }
-        }
-
-        KeyBinding {
-            keys: @keys(DownArrow);
-            activated => { root.select-index(root.current + 1); }
-        }
-
-        KeyBinding {
-            keys: @keys(J);
-            activated => { root.select-index(root.current + 1); }
-        }
-
-        KeyBinding {
-            keys: @keys(UpArrow);
-            activated => { root.select-index(root.current - 1); }
-        }
-
-        KeyBinding {
-            keys: @keys(K);
-            activated => { root.select-index(root.current - 1); }
-        }
-
-        KeyBinding {
-            keys: @keys(Home);
-            activated => { root.select-index(0); }
-        }
-
-        KeyBinding {
-            keys: @keys(End);
-            activated => { root.select-index(root.options.length - 1); }
-        }
-
-        KeyBinding {
-            keys: @keys(Return);
-            activated => { root.toggle(); }
-        }
-
-        KeyBinding {
-            keys: @keys(Space);
-            activated => { root.toggle(); }
-        }
-
-        KeyBinding {
-            keys: @keys(Escape);
-            enabled: root.expanded;
-            activated => { root.close(); }
-        }
-    }
-
-    Rectangle {
-        y: 0;
-        height: 32px;
-        width: parent.width;
-        border-radius: 20px;
-        corner-shape: CornerShape.squircle;
-        background: header-area.has-hover
-            ? Theme.colors.fourth-col
-            : Theme.colors.third-col;
-        border-width: 1px;
-        border-color: (root.expanded || fs.has-focus)
-            ? Theme.colors.fourth-font
-            : Theme.colors.border-col;
-        transform-scale: header-area.pressed ? 0.985 : 1.0;
-
-        animate background, border-color, transform-scale {
-            duration: Theme.animation-speed;
-            easing: Theme.easing;
-        }
-
-        HorizontalLayout {
-            padding-left: 14px;
-            padding-right: 12px;
-            spacing: 8px;
-            cross-axis-alignment: center;
-
-            Text {
-                text: root.options[root.current].name;
-                color: Theme.colors.primary-font;
-                font-size: 13px;
-                font-weight: 600;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-
-            Rectangle { }
-
-            SvgIcon {
-                source: @image-url("icons/chevron-down.svg");
-                transform-rotation: root.expanded ? 180deg : 0deg;
-
-                animate transform-rotation {
-                    duration: Theme.animation-speed;
-                    easing: Theme.easing;
-                }
-            }
-        }
-
-        header-area := TouchArea {
-            mouse-cursor: pointer;
-            clicked => {
-                fs.focus();
-                root.toggle();
-            }
-        }
-    }
-
-    if root.expanded: Rectangle {
-        x: 0;
-        y: 44px;
-        width: parent.width;
-        height: root.list-height;
-        border-radius: 20px;
-        corner-shape: CornerShape.squircle;
-        background: Theme.colors.third-col;
-        border-width: 1px;
-        border-color: Theme.colors.border-col;
-        clip: true;
-
-        ScrollView {
-            width: parent.width;
-            height: parent.height;
-            content-y <=> root.scroll-y;
-
-            init => {
-                root.make-visible(root.current);
-            }
-
-            VerticalLayout {
-
-                for opt[idx] in root.options: Rectangle {
-                    height: 36px;
-                    background: idx == root.current
-                        ? Theme.colors.fourth-col
-                        : (item-area.has-hover
-                        ? Theme.colors.secondary-col
-                        : transparent);
-
-                    Text {
-                        x: 12px;
-                        width: parent.width - 24px;
-                        height: parent.height;
-                        text: opt.name;
-                        color: idx == root.current
-                            ? Theme.colors.primary-font
-                            : Theme.colors.secondary-font;
-                        font-size: 13px;
-                        font-weight: 600;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-
-                    item-area := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => {
-                            root.select-index(idx);
-                            root.close();
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-export component LangSelection inherits Dropdown {
-    options: WindowBridge.languages;
-    width: 196px;
-    current: WindowBridge.selected-language-idx;
-
-    selected(idx) => {
-        WindowBridge.selected-language-idx = idx;
-        WindowBridge.select-language(WindowBridge.languages[idx].code);
-    }
-}
-
-export component ThemeSelection inherits Dropdown {
-    width: 196px;
-    options: Theme.theme-options;
-    current: Theme.mode;
-
-    selected(idx) => {
-        Theme.set-mode(idx);
-    }
-}
 
 component ThemeRow inherits Rectangle {
     in property <string> text;
@@ -1539,6 +1353,7 @@ export component Slider inherits Rectangle {
     in property <float> minimum: 0;
     in property <float> maximum: 1;
     in property <bool> enabled: true;
+    in property <bool> interactive: true;
 
     in property <brush> track-color: Theme.colors.third-col;
     in property <brush> fill-color: Theme.colors.primary-font;
@@ -1558,8 +1373,9 @@ export component Slider inherits Rectangle {
 
     private property <float> ratio: (maximum - minimum) == 0
         ? 0 : (value - minimum) / (maximum - minimum);
-    private property <length> usable: root.width - root.knob-size;
-    private property <bool> knob-visible: touch.has-hover || touch.pressed;
+    private property <length> usable: max(root.width - root.knob-size, 0px);
+    private property <bool> active: root.enabled && root.interactive;
+    private property <bool> knob-visible: root.active && (touch.has-hover || touch.pressed);
 
     function set-from-x(x: length) {
         if (root.usable <= 0) { return; }
@@ -1609,8 +1425,8 @@ export component Slider inherits Rectangle {
     }
 
     touch := TouchArea {
-        enabled: root.enabled;
-        mouse-cursor: pointer;
+        enabled: root.active;
+        mouse-cursor: root.interactive ? MouseCursor.pointer : MouseCursor.default;
 
         pointer-event(e) => {
             if (e.button == PointerEventButton.left) {
@@ -1624,7 +1440,7 @@ export component Slider inherits Rectangle {
         }
 
         scroll-event(event) => {
-            if (!root.enabled) { return reject; }
+            if (!root.active) { return reject; }
             if (Math.abs(event.delta-y / 1px) >= Math.abs(event.delta-x / 1px)) {
                 root.scroll-by(event.delta-y);
             } else {
@@ -1640,6 +1456,7 @@ export component Slider inherits Rectangle {
         }
     }
 }
+
 
 export component Breadcrumb inherits HorizontalLayout {
 
@@ -1881,13 +1698,16 @@ export component MenuRow inherits Rectangle {
     in property <image> icon;
     in property <angle> icon-rot;
     in property <brush> colorize: Theme.colors.primary-font;
+    in property <bool> selected;
+    out property <bool> pressed: ta.pressed;
+    in property <int> font-weight: 400;
 
     callback clicked;
 
     height: 28px;
 
     Rectangle {
-        background: ta.pressed ? Theme.colors.fourth-col.with-alpha(0.5) :
+        background: selected ? Theme.colors.fourth-col : ta.pressed ? Theme.colors.fourth-col.with-alpha(0.75) :
             ta.has-hover ? Theme.colors.third-col.with-alpha(0.5) : transparent;
         backdrop-blur: 3px;
         border-radius: 12px;
@@ -1914,7 +1734,7 @@ export component MenuRow inherits Rectangle {
                 font-size: 0.9rem;
                 color: Theme.colors.primary-font;
                 vertical-alignment: center;
-                font-weight: 400;
+                font-weight: font-weight;
                 letter-spacing: -0.1px;
             }
         }
@@ -1938,7 +1758,7 @@ export component MenuSeparator inherits Rectangle {
 
 export component NectanAppFrame inherits Rectangle {
     in property <bool> maximized;
-    background: Theme.colors.primary-col.with-alpha(Theme.config.window-backpane-transparency);
+    background: Theme.colors.primary-col;
     border-color: Theme.colors.fourth-col;
     border-width: root.maximized ? 0 : 1px;
     border-radius: Theme.config.round-edges ? root.maximized ? 0 : 24px : 0;
@@ -1970,9 +1790,9 @@ export component GlassPanel inherits Rectangle {
 }
 
 export component StarRating inherits Rectangle {
-    in-out property <int> rating: 0;      // Wybrana ocena (0–5)
-    in property <int> max-stars: 5;       // Liczba gwiazdek
-    out property <int> hovered-idx: -1;   // Indeks gwiazdki pod kursorem
+    in-out property <int> rating: 0;
+    in property <int> max-stars: 5;
+    out property <int> hovered-idx: -1;
     callback rating-changed(int);
 
     property <length> star-size: 18px;
@@ -2015,5 +1835,427 @@ export component StarRating inherits Rectangle {
             root.rating = root.hovered-idx + 1;
             root.rating-changed(root.rating);
         }
+    }
+}
+
+export component IconButtonWithDropdown inherits Rectangle {
+    in property <color> fg: Theme.colors.third-font;
+    in property <image> icon;
+    in property <length> icon-size: 18px;
+    in property <bool> transform: true;
+    in property <angle> rotation: 0deg;
+    in property <length> transform-y: 1px;
+    in property <length> dropdown-width: 20px;
+    in property <length> zone-gap: 0px;
+    in property <color> inner-bg: self.hovered ? Theme.colors.third-col : transparent;
+    in property <color> dropdown-bg: self.dropdown-hovered ? Theme.colors.third-col : transparent;
+    in property <color> colorize: self.hovered ? Theme.colors.primary-font : Theme.colors.third-font;
+    in property <color> dropdown-colorize: self.dropdown-hovered ? Theme.colors.primary-font : Theme.colors.third-font;
+    in property <bool> enabled: true;
+    in property <bool> shown: true;
+    out property <bool> hovered: area.has-hover;
+    out property <bool> pressed: area.pressed;
+    out property <bool> dropdown-hovered: dropdown-area.has-hover;
+    out property <bool> dropdown-pressed: dropdown-area.pressed;
+    in property <color> inner-border;
+    in property <color> dropdown-border;
+
+    callback clicked();
+    callback dropdown();
+
+    opacity: shown ? 1.0 : 0.0;
+    border-radius: 8px;
+    corner-shape: CornerShape.squircle;
+    width: 44px;
+    height: 28px;
+
+    animate opacity {
+        duration: Theme.animation-speed;
+        easing: Theme.easing;
+    }
+
+    inner := Rectangle {
+        x: 0;
+        width: root.width - root.dropdown-width - root.zone-gap;
+        height: root.height;
+        border-radius: root.border-radius;
+        corner-shape: CornerShape.squircle;
+        transform-origin: { x: self.width / 2, y: self.height / 2 };
+        background: inner-bg != red ? inner-bg : area.has-hover ? Theme.colors.fourth-col : transparent;
+        border-color: inner-border;
+        border-width: 1.5px;
+        transform-scale: root.transform ? area.pressed ? 0.97 : 1.0 : 1.0;
+        y: root.transform ? area.pressed ? root.transform-y : 0 : 0;
+
+        animate width, height, y, background {
+            duration: Theme.animation-speed;
+            easing: Theme.easing;
+        }
+
+        SvgIcon {
+            x: (parent.width - root.icon-size) / 2;
+            y: (parent.height - root.icon-size) / 2;
+            source: root.icon;
+            fg: root.hovered ? Theme.colors.primary-font : Theme.colors.third-font;
+            size: root.icon-size;
+            colorize: root.colorize;
+            transform-rotation: root.rotation;
+        }
+
+        area := TouchArea {
+            width: parent.width;
+            height: parent.height;
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
+    }
+
+    dropdown-inner := Rectangle {
+        x: root.width - root.dropdown-width;
+        width: root.dropdown-width;
+        height: root.height;
+        border-radius: root.border-radius;
+        corner-shape: CornerShape.squircle;
+        transform-origin: { x: self.width / 2, y: self.height / 2 };
+        background: dropdown-bg != red ? dropdown-bg : dropdown-area.has-hover ? Theme.colors.fourth-col : transparent;
+        border-color: dropdown-border;
+        border-width: 1.5px;
+        transform-scale: root.transform ? dropdown-area.pressed ? 0.97 : 1.0 : 1.0;
+        y: root.transform ? dropdown-area.pressed ? root.transform-y : 0 : 0;
+
+        animate width, height, y, background {
+            duration: Theme.animation-speed;
+            easing: Theme.easing;
+        }
+
+        SvgIcon {
+            x: (parent.width - root.icon-size) / 2;
+            y: (parent.height - root.icon-size) / 2;
+            source: Icons.chevron-right;
+            transform-rotation: 90deg;
+            fg: root.dropdown-hovered ? Theme.colors.primary-font : Theme.colors.third-font;
+            colorize: root.dropdown-colorize;
+            size: root.icon-size;
+        }
+
+        dropdown-area := TouchArea {
+            width: parent.width;
+            height: parent.height;
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            clicked => { root.dropdown(); }
+        }
+    }
+}
+
+export component MenuPopup inherits Rectangle {
+    in property <length> menu-width: 224px;
+    in property <length> gap: 8px;
+    in property <length> x-offset: -4px;
+    in property <bool> show-on-left: false;
+    in property <bool> show-below: false;
+
+    public function show() {
+        popup.show();
+    }
+
+    public function close() {
+        popup.close();
+    }
+
+    popup := PopupWindow {
+        x: root.show-on-left
+            ? root.width - root.menu-width - root.x-offset
+            : root.x-offset;
+        y: root.show-below ? root.height + root.gap : -self.height - root.gap;
+        width: root.menu-width;
+        height: lay.preferred-height;
+        close-policy: close-on-click-outside;
+
+        panel := Rectangle {
+            y: shown ? 0px : root.show-below ? -8px : 8px;
+            opacity: shown ? 1.0 : 0.0;
+            transform-scale-x: shown ? 1.0 : 0.96;
+            transform-scale-y: shown ? 1.0 : 0.96;
+            transform-origin: { x: root.show-on-left ? self.width : 0px, y: root.show-below ? 0px : self.height };
+            background: Theme.colors.primary-col.with-alpha(0.5);
+            backdrop-blur: 10px;
+            border-radius: 20px;
+            corner-shape: CornerShape.squircle;
+            border-width: 1px;
+            border-color: Theme.colors.border-col;
+            clip: true;
+
+            property <bool> shown: false;
+
+            animate y, opacity, transform-scale-x, transform-scale-y {
+                duration: Theme.animation-speed;
+                easing: Theme.easing;
+            }
+
+            Timer {
+                interval: 16ms;
+                running: true;
+                triggered => {
+                    panel.shown = true;
+                    self.running = false;
+                }
+            }
+
+            lay := VerticalLayout {
+                padding: 6px;
+                @children
+            }
+        }
+    }
+}
+
+export component Dropdown inherits Rectangle {
+    in property <[DropDownOption]> options;
+    in property <length> list-min-height:156px;
+    in property <int> current;
+
+    callback selected(int);
+
+    in-out property <bool> expanded: false;
+    property <length> scroll-y: 0px;
+    property <length> list-height: min(list-min-height, root.options.length * 36px);
+
+    function make-visible(idx: int) {
+        if (idx * 36px < -root.scroll-y) {
+            root.scroll-y = -(idx * 36px);
+        } else if ((idx + 1) * 36px > -root.scroll-y + root.list-height) {
+            root.scroll-y = -((idx + 1) * 36px - root.list-height);
+        }
+    }
+
+    function open() {
+        root.expanded = true;
+        root.make-visible(root.current);
+    }
+
+    function close() {
+        root.expanded = false;
+    }
+
+    function toggle() {
+        if (root.expanded) {
+            root.close();
+        } else {
+            root.open();
+        }
+    }
+
+    function select-index(idx: int) {
+        if (root.options.length == 0) {
+            return;
+        }
+        let target = clamp(idx, 0, root.options.length - 1);
+        if (target != root.current) {
+            root.selected(target);
+        }
+        root.make-visible(target);
+    }
+
+    height: 32px;
+
+    fs := FocusScope {
+        focus-lost(reason) => {
+            close();
+        }
+
+        changed has-focus => {
+            if (!self.has-focus) {
+                root.close();
+            }
+        }
+
+        KeyBinding {
+            keys: @keys(DownArrow);
+            activated => { root.select-index(root.current + 1); }
+        }
+
+        KeyBinding {
+            keys: @keys(J);
+            activated => { root.select-index(root.current + 1); }
+        }
+
+        KeyBinding {
+            keys: @keys(UpArrow);
+            activated => { root.select-index(root.current - 1); }
+        }
+
+        KeyBinding {
+            keys: @keys(K);
+            activated => { root.select-index(root.current - 1); }
+        }
+
+        KeyBinding {
+            keys: @keys(Home);
+            activated => { root.select-index(0); }
+        }
+
+        KeyBinding {
+            keys: @keys(End);
+            activated => { root.select-index(root.options.length - 1); }
+        }
+
+        KeyBinding {
+            keys: @keys(Return);
+            activated => { root.toggle(); }
+        }
+
+        KeyBinding {
+            keys: @keys(Space);
+            activated => { root.toggle(); }
+        }
+
+        KeyBinding {
+            keys: @keys(Escape);
+            enabled: root.expanded;
+            activated => { root.close(); }
+        }
+    }
+
+    Rectangle {
+        y: 0;
+        height: 32px;
+        width: parent.width;
+        border-radius: 20px;
+        corner-shape: CornerShape.squircle;
+        background: header-area.has-hover
+            ? Theme.colors.third-col
+            : transparent;
+        border-width: 1px;
+        border-color: (root.expanded || fs.has-focus)
+            ? Theme.colors.fourth-font
+            : Theme.colors.border-col;
+        transform-scale: header-area.pressed ? 0.985 : 1.0;
+
+        animate background, border-color, transform-scale {
+            duration: Theme.animation-speed;
+            easing: Theme.easing;
+        }
+
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 12px;
+            spacing: 8px;
+            cross-axis-alignment: center;
+
+            Text {
+                text: root.options[root.current].name;
+                color: Theme.colors.primary-font;
+                font-size: 13px;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            Rectangle { }
+
+            SvgIcon {
+                source: @image-url("icons/chevron-down.svg");
+                transform-rotation: root.expanded ? 180deg : 0deg;
+
+                animate transform-rotation {
+                    duration: Theme.animation-speed;
+                    easing: Theme.easing;
+                }
+            }
+        }
+
+        header-area := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                fs.focus();
+                root.toggle();
+            }
+        }
+    }
+
+    if root.expanded: Rectangle {
+        x: 0;
+        y: 44px;
+        width: parent.width;
+        height: root.list-height;
+        border-radius: 20px;
+        corner-shape: CornerShape.squircle;
+        background: Theme.colors.primary-col.with-alpha(0.5);
+        backdrop-blur: 10px;
+        border-width: 1px;
+        border-color: Theme.colors.border-col;
+        clip: true;
+
+        ScrollView {
+            width: parent.width;
+            height: parent.height;
+            content-y <=> root.scroll-y;
+
+            init => {
+                root.make-visible(root.current);
+            }
+
+            VerticalLayout {
+                padding: 6px;
+
+                for opt[idx] in root.options: MenuRow {
+                    text: opt.name;
+                    font-weight: 500;
+                }
+		// Rectangle {
+		//                   height: 36px;
+		//                   background: idx == root.current
+		//                       ? Theme.colors.fourth-col
+		//                       : (item-area.has-hover
+		//                       ? Theme.colors.secondary-col
+		//                       : transparent);
+		//
+		//                   Text {
+		//                       x: 12px;
+		//                       width: parent.width - 24px;
+		//                       height: parent.height;
+		//                       text: opt.name;
+		//                       color: idx == root.current
+		//                           ? Theme.colors.primary-font
+		//                           : Theme.colors.secondary-font;
+		//                       font-size: 13px;
+		//                       font-weight: 600;
+		//                       vertical-alignment: center;
+		//                       overflow: elide;
+		//                   }
+		//
+		//                   item-area := TouchArea {
+		//                       mouse-cursor: pointer;
+		//                       clicked => {
+		//                           root.select-index(idx);
+		//                           root.close();
+		//                       }
+		//                   }
+		//               }
+            }
+        }
+    }
+}
+
+export component LangSelection inherits Dropdown {
+    options: WindowBridge.languages;
+    width: 196px;
+    current: WindowBridge.selected-language-idx;
+
+    selected(idx) => {
+        WindowBridge.selected-language-idx = idx;
+        WindowBridge.select-language(WindowBridge.languages[idx].code);
+    }
+}
+
+export component ThemeSelection inherits Dropdown {
+    width: 196px;
+    options: Theme.theme-options;
+    current: Theme.mode;
+
+    selected(idx) => {
+        Theme.set-mode(idx);
     }
 }

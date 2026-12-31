@@ -108,7 +108,7 @@ component TransferSizeEntriesInfoHeader inherits Rectangle {
 }
 
 
-enum SendModalState {
+export enum SendModalState {
     Initial,
     Advanced,
     SendingOffer,
@@ -181,7 +181,7 @@ export component OutcomingTransferModal inherits Rectangle {
             drop-shadow-blur: 28px;
             background: Theme.colors.primary-col;
             border-radius: 24px;
-            // border-corner-shape: superellipse(Theme.config.edges-shape);
+            corner-shape: CornerShape.squircle;
             border-width: 1px;
             border-color: Theme.colors.border-col;
             clip: true;
@@ -511,7 +511,7 @@ export component OutcomingTransferModal inherits Rectangle {
                 Rectangle {
                     vertical-stretch: 1;
                     border-radius: 24px;
-                    // border-corner-shape: superellipse(Theme.config.edges-shape);
+                    corner-shape: CornerShape.squircle;
                     background: Theme.colors.third-col;
 
                     VerticalLayout {
@@ -677,7 +677,7 @@ export component IncomingTransferOfferModal inherits GeneralModal {
         clip: true;
         background: Theme.colors.secondary-col;
         border-radius: 24px;
-        // border-corner-shape: superellipse(Theme.config.edges-shape);
+        corner-shape: CornerShape.squircle;
         border-width: 1px;
         border-color: Theme.colors.border-col;
         drop-shadow-color: #00000088;
@@ -730,7 +730,7 @@ export component IncomingTransferOfferModal inherits GeneralModal {
 
                 Rectangle {
                     border-radius: 12px;
-                    // border-corner-shape: superellipse(Theme.config.edges-shape);
+                    corner-shape: CornerShape.squircle;
                     background: Theme.colors.third-col;
 
                     VerticalLayout {
@@ -841,7 +841,7 @@ export component TextMessageEditor inherits GeneralModal {
         background: Theme.colors.primary-col;
         border-width: 1px;
         border-radius: 24px;
-        // border-corner-shape: superellipse(Theme.config.edges-shape);
+        corner-shape: CornerShape.squircle;
         border-color: Theme.colors.fourth-col.with-alpha(0.5);
 
         TouchArea { }
@@ -864,10 +864,8 @@ export component TextMessageEditor inherits GeneralModal {
                     Text {
                         text: @tr("Enter message");
                         color: Theme.colors.primary-font;
-                        font-size: 16px;
+                        font-size: 20px;
                         font-weight: 500;
-                        overflow: elide;
-                        vertical-alignment: center;
                     }
 
                     Rectangle { }
@@ -919,7 +917,7 @@ export component TextMessageEditor inherits GeneralModal {
 
                 Rectangle {
                     border-radius: 20px;
-                    // border-corner-shape: superellipse(Theme.config.edges-shape);
+                    corner-shape: CornerShape.squircle;
                     background: Theme.colors.third-col;
                     clip: true;
 
@@ -933,6 +931,7 @@ export component TextMessageEditor inherits GeneralModal {
 
                         if input.text.character-count == 0: Text {
                             text: @tr("Enter your message here");
+                            font-size: root.font-size;
                             x: 12px;
                             y: 8px;
                             color: Theme.colors.third-font;
@@ -964,20 +963,17 @@ export component TextMessageEditor inherits GeneralModal {
                             }
                         }
                     }
-                }
 
-                Rectangle {
-                    height: 12px;
-                }
+                    PrimaryButton {
+                        x: parent.width - 20px - self.width;
+                        y: parent.height - 20px - self.height;
+                        text: @tr("Send");
+                        image: Icons.send;
 
-                PrimaryButton {
-                    cross-axis-self-alignment: end;
-                    text: @tr("Send");
-                    image: Icons.send;
-
-                    clicked => {
-                        OutcomingTransferModalBridge.text-message-open = false;
-                        OutcomingTransferModalBridge.send-text(OutcomingTransferModalBridge.sending-destination-id, input.text);
+                        clicked => {
+                            OutcomingTransferModalBridge.text-message-open = false;
+                            OutcomingTransferModalBridge.send-text(OutcomingTransferModalBridge.sending-destination-id, input.text);
+                        }
                     }
                 }
             }
@@ -998,7 +994,7 @@ export component TextMessageViewer inherits GeneralModal {
         background: Theme.colors.primary-col;
         border-width: 1px;
         border-radius: 24px;
-        // border-corner-shape: superellipse(Theme.config.edges-shape);
+        corner-shape: CornerShape.squircle;
         border-color: Theme.colors.fourth-col.with-alpha(0.5);
 
         TouchArea { }

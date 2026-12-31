@@ -1,6 +1,4 @@
-use crate::App;
-use crate::WindowBridge;
-use crate::state::ui;
+use crate::{App, WindowBridge, state::ui};
 use clipboard_rs::Clipboard;
 use slint::{ComponentHandle, Global, Weak};
 

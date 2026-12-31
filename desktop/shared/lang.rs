@@ -1,8 +1,5 @@
 use super::CommonStorage;
-use crate::App;
-use crate::Arc;
-use crate::DropDownOption;
-use crate::WindowBridge;
+use crate::{App, Arc, DropDownOption, WindowBridge};
 use slint::{
     ComponentHandle, Global, ModelRc, ToSharedString, VecModel,
 };
