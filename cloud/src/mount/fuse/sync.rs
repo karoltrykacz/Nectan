@@ -15,12 +15,16 @@ impl Filesystem {
         _flush: bool,
         reply: ReplyEmpty,
     ) {
-        if let Some(r) = self.state().files.remove(&fh.0) {
-            info!("Released filehandle. {r:#?}.");
-        } else {
-            warn!("Filehandle not found. {fh}");
-        }
-        reply.ok();
+        let this = self.clone();
+        tokio::spawn(async move {
+            if let Some(r) = this.state().files.remove(&fh.0) {
+                info!("Released filehandle. {r:#?}.");
+            } else {
+                warn!("Filehandle not found. {fh}");
+            }
+            this.state().directories.remove(fh.0);
+            reply.ok();
+        });
     }
 
     pub(super) fn flush(
@@ -31,7 +35,9 @@ impl Filesystem {
         _lock_owner: fuser::LockOwner,
         reply: fuser::ReplyEmpty,
     ) {
-        reply.ok();
+        tokio::spawn(async move {
+            reply.ok();
+        });
     }
 
     pub(super) fn fsync(
@@ -42,7 +48,9 @@ impl Filesystem {
         _datasync: bool,
         reply: fuser::ReplyEmpty,
     ) {
-        reply.ok();
+        tokio::spawn(async move {
+            reply.ok();
+        });
     }
 
     pub(super) fn fsyncdir(
@@ -53,6 +61,8 @@ impl Filesystem {
         _datasync: bool,
         reply: fuser::ReplyEmpty,
     ) {
-        reply.ok();
+        tokio::spawn(async move {
+            reply.ok();
+        });
     }
 }

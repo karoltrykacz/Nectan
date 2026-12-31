@@ -56,17 +56,15 @@ impl Filesystem {
         self.state().nodes.remove(&id);
     }
 
-    pub fn node(&self, ino: INodeNo) -> Result<Node, Errno> {
+    pub async fn node(&self, ino: INodeNo) -> Result<Node, Errno> {
         let id = self.node_id(ino)?;
         if let Some(node) = self.state().nodes.get(&id).cloned() {
             return Ok(node);
         }
-        let node = self.block_on(self.client.sync_node(id)).map_err(
-            |e| {
-                error!("Failed to fetch node {e:#}");
-                anyhow_errno(&e)
-            },
-        )?;
+        let node = self.client.sync_node(id).await.map_err(|e| {
+            error!("Failed to fetch node {e:#}");
+            anyhow_errno(&e)
+        })?;
         trace!("Synced node.");
         self.remember_node(node.clone());
         Ok(node)

@@ -6,7 +6,7 @@ mod rename;
 mod sync;
 
 use crate::{
-    api::{ListDirRequest, ListDirResponse, Node, NodeType},
+    api::{ListDirRequest, ListDirResponse, Node, NodeType, role::Role},
     client::{CloudClient, kms::KmsError},
     filename::{FileName, NameError, PlainText},
     mount::fuse::{
@@ -21,8 +21,7 @@ use fuser::{
 };
 use std::{
     collections::HashMap,
-    ffi::{OsStr, OsString},
-    future::Future,
+    ffi::OsStr,
     path::Path,
     sync::{
         Arc, Mutex, MutexGuard,
@@ -35,6 +34,7 @@ use uuid::Uuid;
 
 pub(super) const TTL: Duration = Duration::from_secs(60);
 const BLOCK_SIZE: u32 = 64 * 1024;
+const MAX_FILES: u32 = 500_000;
 
 #[derive(Debug, Clone, Copy)]
 struct OpenFile {
@@ -51,95 +51,126 @@ struct State {
     directories: Directories,
 }
 
+#[derive(Clone)]
 pub struct Filesystem {
     client: Arc<CloudClient>,
-    runtime: tokio::runtime::Handle,
-    state: Mutex<State>,
-    next_ino: AtomicU64,
-    next_handle: AtomicU64,
+    state: Arc<Mutex<State>>,
+    next_ino: Arc<AtomicU64>,
+    next_handle: Arc<AtomicU64>,
+    uid: u32,
+    gid: u32,
+    drive_id: Uuid,
+    root_node_id: Uuid,
+    role: Role,
+    personal_drive: bool,
 }
 
 impl Filesystem {
     pub fn new(client: Arc<CloudClient>) -> Self {
         let root = client.root_node_id();
+        let mut filesystem =
+            Self::new_for_drive(client, root, root, Role::Owner);
+        filesystem.personal_drive = true;
+        filesystem
+    }
+
+    pub fn new_for_drive(
+        client: Arc<CloudClient>,
+        drive_id: Uuid,
+        root_node_id: Uuid,
+        role: Role,
+    ) -> Self {
         let mut state = State::default();
-        state.ids_by_ino.insert(INodeNo::ROOT, root);
-        state.inos_by_id.insert(root, INodeNo::ROOT);
+        state.ids_by_ino.insert(INodeNo::ROOT, root_node_id);
+        state.inos_by_id.insert(root_node_id, INodeNo::ROOT);
 
         Self {
             client,
-            runtime: tokio::runtime::Handle::current(),
-            state: Mutex::new(state),
-            next_ino: AtomicU64::new(2),
-            next_handle: AtomicU64::new(1),
+            state: Arc::new(Mutex::new(state)),
+            next_ino: Arc::new(AtomicU64::new(2)),
+            next_handle: Arc::new(AtomicU64::new(1)),
+            uid: unsafe { libc::getuid() },
+            gid: unsafe { libc::getgid() },
+            drive_id,
+            root_node_id,
+            role,
+            personal_drive: false,
         }
+    }
+
+    pub fn drive_id(&self) -> Uuid {
+        self.drive_id
+    }
+
+    pub fn root_node_id(&self) -> Uuid {
+        self.root_node_id
     }
 
     pub fn mount(
         self,
         mountpoint: impl AsRef<Path>,
     ) -> std::io::Result<BackgroundSession> {
-        let mount_name = self.client.mount_name();
+        let mount_name = if self.personal_drive {
+            self.client.mount_name()
+        } else {
+            format!("{}-{}", self.client.mount_name(), self.drive_id)
+        };
+        let read_only = self.read_only();
         fuser::spawn_mount(
             self,
             mountpoint,
-            &mount_config(&mount_name),
+            &mount_config(&mount_name, read_only),
         )
+    }
+
+    pub(crate) fn clear_state(&self) {
+        let mut state = self.state();
+        *state = State::default();
+        state.ids_by_ino.insert(INodeNo::ROOT, self.root_node_id);
+        state.inos_by_id.insert(self.root_node_id, INodeNo::ROOT);
+    }
+
+    fn read_only(&self) -> bool {
+        matches!(self.role, Role::Viewer | Role::Commenter)
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn block_on<F: Future>(&self, future: F) -> F::Output {
-        self.runtime.block_on(future)
-    }
-
-    fn load_dir(
+    async fn load_dir(
         &self,
         ino: INodeNo,
     ) -> Result<(Node, Vec<NamedNode>), Errno> {
         let id = self.node_id(ino)?;
-        let response = self
-            .block_on({
-                let this = &self.client;
-                async move {
-                    debug!("Listing dir.");
-                    let r: ListDirResponse = this
-                        .post(
-                            "nodes/list_dir",
-                            &ListDirRequest { root: id },
-                        )
-                        .await?;
-                    Ok(r)
-                }
-            })
-            .map_err(|e| {
-                warn!(
-                    "readdir: failed to list directory {id}: {e:#}"
-                );
-                anyhow_errno(&e)
-            })?;
+        let response = async move {
+            debug!("Listing dir.");
+            let response: ListDirResponse = self
+                .client
+                .post("nodes/list_dir", &ListDirRequest { root: id })
+                .await?;
+            Ok(response)
+        }
+        .await
+        .map_err(|e| {
+            warn!("readdir: failed to list directory {id}: {e:#}");
+            anyhow_errno(&e)
+        })?;
 
         self.remember_node(response.root.clone());
         let mut children = Vec::new();
         for node in response.children {
-            // Skip trashed nodes.
             if node.deleted_at.is_some() {
                 continue;
             }
 
-            let cipher =
-                self.block_on(self.client.get_cipher(node.id))?;
-
+            let cipher = self.client.get_cipher(node.id).await?;
             let name = node
                 .sealed_name
                 .open(node.id, &cipher)
                 .unwrap_or_default()
                 .to_string();
-
             let child_ino = self.remember_node(node.clone());
-
             children.push(NamedNode {
                 node,
                 name,
@@ -150,29 +181,20 @@ impl Filesystem {
         Ok((response.root, children))
     }
 
-    fn find_child(
+    async fn find_child(
         &self,
         parent: INodeNo,
         name: &str,
     ) -> Result<Option<NamedNode>, Errno> {
         Ok(self
-            .load_dir(parent)?
+            .load_dir(parent)
+            .await?
             .1
             .into_iter()
             .find(|child| child.name == name))
     }
 
-    fn attr(
-        &self,
-        req: &Request,
-        ino: INodeNo,
-        node: &Node,
-    ) -> FileAttr {
-        let uid =
-            req.uid().unwrap_or_else(|| unsafe { libc::getuid() });
-        let gid =
-            req.gid().unwrap_or_else(|| unsafe { libc::getgid() });
-
+    fn attr(&self, ino: INodeNo, node: &Node) -> FileAttr {
         FileAttr {
             ino,
             size: node.size,
@@ -182,9 +204,9 @@ impl Filesystem {
             ctime: SystemTime::UNIX_EPOCH,
             crtime: SystemTime::UNIX_EPOCH,
             kind: node.node_type.into(),
-            perm: perm(node.node_type),
-            uid,
-            gid,
+            perm: perm(node.node_type, self.read_only()),
+            uid: self.uid,
+            gid: self.gid,
             nlink: if node.node_type == NodeType::Directory {
                 2
             } else {
@@ -202,42 +224,222 @@ impl Filesystem {
 }
 
 impl fuser::Filesystem for Filesystem {
+    fn init(
+        &mut self,
+        _req: &Request,
+        _config: &mut fuser::KernelConfig,
+    ) -> std::io::Result<()> {
+        info!("Initialized filesystem.");
+        Ok(())
+    }
+
+    fn write(
+        &self,
+        _req: &Request,
+        ino: INodeNo,
+        fh: FileHandle,
+        offset: u64,
+        data: &[u8],
+        write_flags: fuser::WriteFlags,
+        flags: OpenFlags,
+        lock_owner: Option<LockOwner>,
+        reply: fuser::ReplyWrite,
+    ) {
+        let read_only = self.read_only();
+        tokio::spawn(async move {
+            if read_only {
+                reply.error(Errno::EROFS);
+            } else {
+                error!("Writing not supported.");
+                reply.error(Errno::ENOSYS);
+            }
+        });
+    }
+
+    fn interrupt(
+        &self,
+        _req: &Request,
+        unique: fuser::RequestId,
+    ) -> Result<(), Errno> {
+        Ok(())
+    }
+
+    fn forget(&self, _req: &Request, _ino: INodeNo, _nlookup: u64) {}
+
+    fn statfs(
+        &self,
+        _req: &Request,
+        _ino: INodeNo,
+        reply: fuser::ReplyStatfs,
+    ) {
+        let this = self.clone();
+        tokio::spawn(async move {
+            let result = if this.personal_drive {
+                this.client.fetch_stats().await
+            } else {
+                this.client.fetch_stats_for_drive(this.drive_id).await
+            };
+            let r = match result {
+                Ok(r) => r,
+                Err(e) => {
+                    error!("Failed to fetch {e}.");
+                    reply.error(anyhow_errno(&e));
+                    return;
+                }
+            };
+            let total_space = r.total_space;
+            let free_space = r.avaliable_space.min(r.total_space);
+
+            let block_size = u64::from(BLOCK_SIZE);
+            let blocks = total_space / block_size;
+            let bfree = free_space / block_size;
+            let files = u64::from(MAX_FILES);
+            let used_nodes =
+                u64::from(r.files) + u64::from(r.directories);
+            let ffree = files.saturating_sub(used_nodes);
+            let namelen = crate::filename::MAX_FILENAME_LEN as u32;
+
+            reply.statfs(
+                blocks, bfree, bfree, files, ffree, BLOCK_SIZE,
+                namelen, BLOCK_SIZE,
+            );
+        });
+    }
+
+    // fn batch_forget(&self, req: &Request, nodes: &[ForgetOne]) {
+    //
+    // }
+    fn setxattr(
+        &self,
+        _req: &Request,
+        _ino: INodeNo,
+        _name: &OsStr,
+        _value: &[u8],
+        _flags: fuser::XattrFlags,
+        _position: u32,
+        _flag: bool,
+        reply: ReplyEmpty,
+    ) {
+        tokio::spawn(async move {
+            reply.error(fuser::Errno::ENOSYS);
+        });
+    }
+
+    // fn tmpfile(
+    //     &self,
+    //     _req: &Request,
+    //     _parent: INodeNo,
+    //     _mode: fuser::Mode,
+    //     _umask: fuser::Mode,
+    //     _flags: fuser::OpenFlags,
+    //     _flag: bool,
+    //     _owner: fuser::Owner,
+    //     _security: &[fuser::SecurityContext<'_>],
+    //     reply: fuser::ReplyCreate,
+    // ) {
+    //     reply.error(fuser::Errno::ENOSYS);
+    // }
+    //
+    // fn tmpfile(
+    //     &self,
+    //     _req: &Request,
+    //     parent: INodeNo,
+    //     mode: u32,
+    //     umask: u32,
+    //     flags: i32,
+    //     kill_suid_gid: bool,
+    //     _owner: Owner,
+    //     reply: fuser::ReplyCreate,
+    // ) {
+    // }
+    //
+    // fn create(
+    //     &self,
+    //     _req: &Request,
+    //     parent: INodeNo,
+    //     name: &OsStr,
+    //     mode: u32,
+    //     umask: u32,
+    //     flags: i32,
+    //     kill_suid_gid: bool,
+    //     _owner: Owner,
+    //     reply: fuser::ReplyCreate,
+    // ) {
+    //     error!("Create not implemented.");
+    //     reply.error(Errno::ENOSYS);
+    // }
+    //
+    // fn copy_file_range(
+    //     &self,
+    //     _req: &Request,
+    //     ino_in: INodeNo,
+    //     fh_in: FileHandle,
+    //     offset_in: u64,
+    //     ino_out: INodeNo,
+    //     fh_out: FileHandle,
+    //     offset_out: u64,
+    //     len: u64,
+    //     flags: fuser::CopyFileRangeFlags,
+    //     reply: fuser::ReplyWrite,
+    // ) {
+    // }
+    //
+    // fn lseek(
+    //     &self,
+    //     _req: &Request,
+    //     ino: INodeNo,
+    //     fh: FileHandle,
+    //     offset: i64,
+    //     whence: i32,
+    //     reply: fuser::ReplyLseek,
+    // ) {
+    //     warn!("Lseek not implemented.");
+    //     reply.error(Errno::ENOSYS);
+    // }
+
     fn lookup(
         &self,
-        req: &Request,
+        _req: &Request,
         parent: INodeNo,
         name: &OsStr,
         reply: ReplyEntry,
     ) {
-        let name = match parse_name(name) {
-            Ok(name) => name,
-            Err(errno) => {
-                reply.error(errno);
-                return;
-            }
-        };
+        let this = self.clone();
+        let name = name.to_owned();
+        tokio::spawn(async move {
+            let name = match parse_name(&name) {
+                Ok(name) => name,
+                Err(errno) => {
+                    reply.error(errno);
+                    return;
+                }
+            };
 
-        match self.find_child(parent, &name) {
-            Ok(Some(child)) => {
-                let attr = self.attr(req, child.ino, &child.node);
-                reply.entry(&TTL, &attr, generation(&child.node));
+            match this.find_child(parent, &name).await {
+                Ok(Some(child)) => {
+                    let attr = this.attr(child.ino, &child.node);
+                    reply.entry(&TTL, &attr, generation(&child.node));
+                }
+                Ok(None) => reply.error(Errno::ENOENT),
+                Err(errno) => reply.error(errno),
             }
-            Ok(None) => reply.error(Errno::ENOENT),
-            Err(errno) => reply.error(errno),
-        }
+        });
     }
 
     fn getattr(
         &self,
-        req: &Request,
+        _req: &Request,
         ino: INodeNo,
         _fh: Option<FileHandle>,
         reply: ReplyAttr,
     ) {
-        match self.node(ino) {
-            Ok(node) => reply.attr(&TTL, &self.attr(req, ino, &node)),
-            Err(errno) => reply.error(errno),
-        }
+        let this = self.clone();
+        tokio::spawn(async move {
+            match this.node(ino).await {
+                Ok(node) => reply.attr(&TTL, &this.attr(ino, &node)),
+                Err(errno) => reply.error(errno),
+            }
+        });
     }
 
     fn unlink(
@@ -247,42 +449,43 @@ impl fuser::Filesystem for Filesystem {
         name: &OsStr,
         reply: ReplyEmpty,
     ) {
-        let name = match parse_name(name) {
-            Ok(name) => name,
-            Err(errno) => {
-                reply.error(errno);
+        let this = self.clone();
+        let name = name.to_owned();
+        tokio::spawn(async move {
+            let name = match parse_name(&name) {
+                Ok(name) => name,
+                Err(errno) => {
+                    reply.error(errno);
+                    return;
+                }
+            };
+            let child = match this.find_child(parent, &name).await {
+                Ok(Some(child)) => child,
+                Ok(None) => {
+                    reply.error(Errno::ENOENT);
+                    return;
+                }
+                Err(errno) => {
+                    reply.error(errno);
+                    return;
+                }
+            };
+            if child.node.node_type != NodeType::File {
+                reply.error(Errno::EISDIR);
                 return;
             }
-        };
-        let child = match self.find_child(parent, &name) {
-            Ok(Some(child)) => child,
-            Ok(None) => {
-                reply.error(Errno::ENOENT);
-                return;
-            }
-            Err(errno) => {
-                reply.error(errno);
-                return;
-            }
-        };
-        if child.node.node_type != NodeType::File {
-            reply.error(Errno::EISDIR);
-            return;
-        }
 
-        match self.block_on(self.client.trash_node(child.node.id)) {
-            Ok(()) => {
-                self.invalidate_node(child.node.id);
-                reply.ok();
+            match this.client.trash_node(child.node.id).await {
+                Ok(()) => {
+                    this.invalidate_node(child.node.id);
+                    reply.ok();
+                }
+                Err(e) => {
+                    warn!("Failed to trash {}: {e:#}", child.node.id);
+                    reply.error(anyhow_errno(&e));
+                }
             }
-            Err(e) => {
-                warn!(
-                    "unlink: failed to trash {}: {e:#}",
-                    child.node.id
-                );
-                reply.error(anyhow_errno(&e));
-            }
-        }
+        });
     }
 
     fn open(
@@ -293,38 +496,37 @@ impl fuser::Filesystem for Filesystem {
         _kill_suid_gid: bool,
         reply: ReplyOpen,
     ) {
-        let node = match self.node(ino) {
-            Ok(node) => node,
-            Err(errno) => {
-                reply.error(errno);
-                return;
-            }
-        };
+        let this = self.clone();
+        tokio::spawn(async move {
+            let node = match this.node(ino).await {
+                Ok(node) => node,
+                Err(errno) => {
+                    reply.error(errno);
+                    return;
+                }
+            };
 
-        let result = self.block_on(async {
-            self.client.fetch_latest_version(node.id).await
+            match this.client.fetch_latest_version(node.id).await {
+                Ok(version) => {
+                    let fh = this.next_handle();
+                    this.state().files.insert(
+                        fh,
+                        OpenFile {
+                            node_id: node.id,
+                            version_id: version.version_id,
+                        },
+                    );
+                    reply.opened(FileHandle(fh), FopenFlags::empty());
+                }
+                Err(e) => {
+                    warn!(
+                        "open: failed to fetch latest version for {}: {e:#}",
+                        node.id
+                    );
+                    reply.error(anyhow_errno(&e));
+                }
+            }
         });
-
-        match result {
-            Ok(version) => {
-                let fh = self.next_handle();
-                self.state().files.insert(
-                    fh,
-                    OpenFile {
-                        node_id: node.id,
-                        version_id: version.version_id,
-                    },
-                );
-                reply.opened(FileHandle(fh), FopenFlags::empty());
-            }
-            Err(e) => {
-                warn!(
-                    "open: failed to fetch latest version for {}: {e:#}",
-                    node.id
-                );
-                reply.error(anyhow_errno(&e));
-            }
-        }
     }
 
     fn read(
@@ -338,28 +540,50 @@ impl fuser::Filesystem for Filesystem {
         _lock_owner: Option<LockOwner>,
         reply: ReplyData,
     ) {
-        let file = self.state().files.get(&fh.0).copied();
-        let Some(file) = file else {
-            error!("Read failed. File not found.");
-            reply.error(Errno::EBADF);
-            return;
-        };
-        let result = self.block_on(self.client.read(
-            file.node_id,
-            file.version_id,
-            offset,
-            size.into(),
-        ));
-        match result {
-            Ok(data) => reply.data(&data),
-            Err(e) => {
-                error!(
-                    "Read failed. Node {}, version {}. {e:#}",
-                    file.node_id, file.version_id
-                );
-                reply.error(anyhow_errno(&e));
+        let this = self.clone();
+        tokio::spawn(async move {
+            let file = this.state().files.get(&fh.0).copied();
+            let Some(file) = file else {
+                error!("Read failed. File not found.");
+                reply.error(Errno::EBADF);
+                return;
+            };
+            let result = this
+                .client
+                .read(
+                    file.node_id,
+                    file.version_id,
+                    offset,
+                    size.into(),
+                )
+                .await;
+            match result {
+                Ok(data) => reply.data(&data),
+                Err(e) => {
+                    error!(
+                        "Read failed. Node {}, version {}. {e:#}",
+                        file.node_id, file.version_id
+                    );
+                    reply.error(anyhow_errno(&e));
+                }
             }
-        }
+        });
+    }
+
+    fn mkdir(
+        &self,
+        req: &Request,
+        parent: INodeNo,
+        name: &OsStr,
+        mode: fuser::Mode,
+        umask: fuser::Mode,
+        owner: Owner,
+        _security_contexts: &[fuser::SecurityContext<'_>],
+        reply: ReplyEntry,
+    ) {
+        Filesystem::mkdir(
+            self, req, parent, name, mode, umask, owner, reply,
+        );
     }
 
     fn opendir(
@@ -391,21 +615,6 @@ impl fuser::Filesystem for Filesystem {
         reply: ReplyEmpty,
     ) {
         Filesystem::rmdir(self, req, parent, name, reply);
-    }
-
-    fn mkdir(
-        &self,
-        req: &Request,
-        parent: INodeNo,
-        name: &OsStr,
-        mode: u32,
-        umask: u32,
-        owner: Owner,
-        reply: ReplyEntry,
-    ) {
-        Filesystem::mkdir(
-            self, req, parent, name, mode, umask, owner, reply,
-        );
     }
 
     fn rename(
@@ -515,7 +724,9 @@ impl From<KmsError> for Errno {
     fn from(error: KmsError) -> Self {
         match error {
             KmsError::NotFound => Errno::ENOENT,
-            KmsError::KeyCorrupted | KmsError::Internal => Errno::EIO,
+            KmsError::KeyCorrupted | KmsError::Internal(_) => {
+                Errno::EIO
+            }
         }
     }
 }
